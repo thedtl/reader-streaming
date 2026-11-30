@@ -263,3 +263,16 @@ the new Worker explicitly; do not deploy until its secrets are ready.
 ```sh
 npx wrangler deploy --config wrangler.jsonc
 ```
+
+## Metadata consistency — 2026-11-30
+
+The same single Luna request returns supported bibliographic fields, with observed
+language/acronym context; code assembles one citation and returns `citationParts`
+for the generator. This replaces the conflicting freeform heading, which formerly
+protected against noisy support fields but could also override dates or invent an
+imprint. Missing title/contributor leaves manual entry available; no OCR reconstruction.
+The selected edition's publication year must occur in its supporting statement;
+later unchanged printings do not automatically replace it. Exact acronym tokens,
+compound surnames, edition/volume suffixes and punctuation survive display formatting.
+72 offline Worker tests pass, including reader controls. No extra request, image
+coverage change, provider call or measured claim about fresh reading accuracy.

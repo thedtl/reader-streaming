@@ -1,12 +1,14 @@
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 const CITATION_TEXT_FIELDS = Object.fromEntries([
   "contributor", "title", "responsibilityStatement", "series", "seriesNumber",
-  "edition", "city", "publisher", "year", "heading",
+  "edition", "city", "publisher", "year",
 ].map(name => [name, { type: "string" }]));
 const CITATION_SCHEMA = {
   type: "object", additionalProperties: false,
   properties: {
     ...CITATION_TEXT_FIELDS,
+    title_language: { type: "string" },
+    title_acronyms: { type: "array", items: { type: "string" } },
     firstContributor: {
       anyOf: [
         { type: "null" },
@@ -21,7 +23,7 @@ const CITATION_SCHEMA = {
     },
     warnings: { type: "array", items: { type: "string" } },
   },
-  required: [...Object.keys(CITATION_TEXT_FIELDS), "firstContributor", "visibleEvidence", "warnings"],
+  required: [...Object.keys(CITATION_TEXT_FIELDS), "title_language", "title_acronyms", "firstContributor", "visibleEvidence", "warnings"],
 };
 const NAME_CREDENTIAL_PATTERN = String.raw`(?:o\.?\s*f\.?\s*m\.?(?:\s*cap\.?)?|ofm\s*cap\.?|ofmcap|ofin\s*cap\.?|ofincap|s\.?\s*j\.?|o\.?\s*p\.?|o\.?\s*s\.?\s*b\.?|o\.?\s*c\.?\s*s\.?\s*o\.?|c\.?\s*s\.?\s*r\.?|s\.?\s*d\.?\s*b\.?|c\.?\s*s\.?\s*c\.?|ph\.?\s*d\.?|d\.?\s*phil\.?|m\.?\s*div\.?|th\.?\s*d\.?|d\.?\s*min\.?|ed\.?\s*d\.?|psy\.?\s*d\.?|s\.?\s*t\.?\s*d\.?|s\.?\s*t\.?\s*l\.?|j\.?\s*c\.?\s*d\.?|j\.?\s*d\.?|m\.?\s*d\.?|d\.?\s*d\.?|m\.?\s*s\.?\s*w\.?|l\.?\s*c\.?\s*s\.?\s*w\.?|l\.?\s*m\.?\s*s\.?\s*w\.?|m\.?\s*b\.?\s*a\.?|r\.?\s*n\.?|m\.\s*a\.|b\.\s*a\.|m\.\s*s\.|b\.\s*s\.)`;
 const COMMA_NAME_CREDENTIAL_PATTERN = String.raw`(?:${NAME_CREDENTIAL_PATTERN}|m\s*a|b\s*a|m\s*s|b\s*s)`;
@@ -159,20 +161,19 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     "For each non-empty field, put the exact supporting visible words in visibleEvidence using the same field name.",
     "Do not include internal source markers such as page labels, page numbers, '(Page 4)', '[Page 4]', or similar locator notes in any citation field.",
     "If a field is likely but not explicitly visible, leave that field blank. Do not fill gaps from general knowledge, catalogs, memory, or assumptions.",
-    "Extract separate bibliographic fields first, then create one consistent Chicago notes-and-bibliography entry for the whole book or source in heading.",
-    "If contributor or title cannot be filled from visible evidence, leave heading blank rather than guessing a final citation.",
-    "The heading is the authoritative final answer. Do not copy repeated contributor snippets, production credits, or role labels such as 지은이, 지음, 저자, or 저 into heading.",
-    "The structured fields should support the final heading, but the heading should be a polished citation rather than a dump of every visible contributor-like phrase.",
-    "Use this final style when the facts are visible: Bibliographic contributor. Title: Subtitle. Responsibility statement. Edition statement. Series statement. City: Publisher, Year.",
-    "In heading, consistently abbreviate a bibliographic volume designation as vol. (Vol. at the start of a sentence), not volume; retain the complete observed number, including any letter suffix. Use an observed ordinal for a numbered edition and abbreviate edition as ed., preserving revision, anniversary, and other meaningful qualifiers. Do not invent an edition number for an unnumbered revised edition. These are display conventions, not permission to abbreviate genuine title words or change the exact supporting words in visibleEvidence.",
+    "Return the observed bibliographic fields only; code assembles the bibliography, footnote and Short Display from those same fields. There is no separate heading to write. Missing fields stay empty; do not duplicate facts across fields to make a complete-looking citation.",
+    "Keep the title's observed wording and capitalization, including its attached subtitle. Record title_language (english, another observed language, or unknown). In title_acronyms copy exact uppercase title/subtitle tokens established as abbreviations or initialisms by the supplied page context. Entirely capitalized typography alone does not establish an acronym; never repair spelling or invent an expansion. Code applies English Title Case for display while preserving these tokens and mixed-case names.",
+    "Distinguish the actual book/volume title page from a series-title leaf, half-title, catalogue, jacket or other-volume list. Observe the complete title and its attached subtitle together. A shared multi-volume work title belongs with its individual volume title/designation in title; an independently identified publisher series belongs in series with its observed printable designation in seriesNumber. Keep both when distinct, but do not repeat the same collective title as both book and series. Resolve that relationship from the visible pages, not font size, page order, remembered catalogues or similarity to another volume. Preserve editor roles where this volume visibly supplies them.",
+    "For seriesNumber, copy the complete visible designation, including any letter suffix: code abbreviates an observed Volume label to vol.; a bare number stays bare. Never invent a Volume label. Keep an observed edition statement in edition, separate from title and series.",
+    "Select year from the publication statement for the edition being cited, with its supporting statement in visibleEvidence.year. A later unchanged printing/impression or copyright renewal is not a new edition's publication date. A genuine reprint edition may have its own publication statement. Distinguish those roles, the original/source edition, and years that are the subject of a title. Do not choose the newest, oldest, first or last year by position. Return the selected four-digit year, retaining printed uncertainty brackets if applicable; if its role is unresolved, leave year empty and explain in warnings. Never combine one edition's date with another edition's publisher.",
     "Keep a numbered publisher series distinct from a volume of a multi-volume work. For an explicitly observed series volume use Series Title, vol. N; for a bare series number use Series Title N, without inventing a volume label. Do not invent a number, contributor role, or series/work relationship. Omit absent details silently rather than adding a missing-volume notice.",
     "Do not split a single stacked title block into title plus series just because it contains a volume line. If the title page presents 'Lexham Geographic Commentary / on the Historical Books / Volume 2: 1 Samuel-Esther', cite that title block as 'Lexham Geographic Commentary on the Historical Books: Volume 2, 1 Samuel-Esther'.",
-    "Format contributor as the complete Chicago bibliography contributor statement, using the same name order in heading. Invert the first personal name only when its given-name and family-name boundary is established; keep later contributors in natural order. Preserve complete compound/double surnames, surname particles, suffixes, and initials. The final word is not automatically the surname. Do not split a double surname or reinterpret an explicitly supplied bibliographic name boundary.",
+    "Format contributor as the complete Chicago bibliography contributor statement, for code to use in all citation outputs. Invert the first personal name only when its given-name and family-name boundary is established; keep later contributors in natural order. Preserve complete compound/double surnames, surname particles, suffixes, and initials. The final word is not automatically the surname. Do not split a double surname or reinterpret an explicitly supplied bibliographic name boundary.",
     "A single historical name, epithet or locative such as 'of [place]' is not a modern given-name/surname pair. Keep such names in their observed order, including an observed saint designation; never move the place to the surname position. If name structure is uncertain, preserve the visible name order and state the uncertainty in warnings rather than guessing a family name. Do not add a fuller name, saint designation, birthplace or identity from memory.",
-    "Also return firstContributor as {givenNames, familyName, suffix} for the first leading modern Latin-script personal contributor, using that same person's exact observed name components and visibleEvidence.contributor as support. Keep a compound/double family name and its particles whole; suffix is an empty string when absent. This supports surname-first Short Display formatting only. Return null for historical/locative names, corporate contributors, non-Latin names, or an uncertain name boundary. Never use a later editor/translator or expand initials or names from memory.",
+    "Also return firstContributor as {givenNames, familyName, suffix} for the first leading modern Latin-script personal contributor, using that same person's exact observed name components and visibleEvidence.contributor as support. Keep a compound/double family name and its particles whole; suffix is an empty string when absent. Code uses these observed boundaries consistently in the bibliography, footnote and Short Display. Return null for historical/locative names, corporate contributors, non-Latin names, or an uncertain name boundary. Never use a later editor/translator or expand initials or names from memory.",
     "For non-Latin-script personal authors, do not invert the original-script name. Keep the original-script name in visible order and add a romanized Latin-script form in square brackets, for example: 박성덕 [Park Sung-deok].",
     "For every script, the rendered page image is primary; the selectable PDF text below is unverified and may be badly corrupted OCR. Read the visible title page and imprint, not just the cover or text excerpts. Never copy a garbled text-layer spelling over clearly visible image text. If the image is unreadable, leave the field blank rather than guessing.",
-    "Read the complete title block across stacked lines, including its subtitle. The title field is the complete title INCLUDING its subtitle, identical in wording and punctuation to its displayed title span in heading; it must not contain only the main title when heading includes a subtitle. Exclude separate series, contributor credits, edition and imprint text from that title span. Distinguish an honoree or dedication from the book's authors/editors. Read names together with their visible responsibility labels; 'Edited by' is not a person's name.",
+    "Read the complete title block across stacked lines, including its subtitle. The title field is the complete title INCLUDING its subtitle, not just the main title; code uses that complete field for title italics. Exclude separate series, contributor credits, edition and imprint text from that title span. Distinguish an honoree or dedication from the book's authors/editors. Read names together with their visible responsibility labels; 'Edited by' is not a person's name.",
     "Use the author name exactly as it appears on the title page. Do not expand, correct, or formalize it from copyright text; for example, if the title page says Tim Arnold and the copyright page says Timothy Arnold, use Tim Arnold.",
     "For non-Latin-script contributor names or titles, keep the visible non-Latin text first. If a visible English or Latin-script equivalent is also present, add it immediately after in square brackets, for example: 해돈 W. 로빈슨 [Haddon W. Robinson]. 성경 강해설교 강해설교 전개와 전달 [Biblical Preaching The Development and Delivery of Expository Messages].",
     "For non-Latin-script contributor names, include only a romanized contributor name in square brackets. Do not use a translated title, filename, URL slug, MMS ID, or other source identifier as the bracketed contributor form.",
@@ -181,7 +182,7 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     "For any non-Latin-script title/subtitle pair, do not bracket the main title and subtitle separately. Use one bracketed English equivalent after the full non-Latin title/subtitle, for example: 성경 강해설교: 강해설교 전개와 전달 [Biblical Preaching: The Development and Delivery of Expository Messages].",
     "Do not translate, romanize, or bracket equivalents for series titles, place names, publisher names, or responsibility names. Keep those fields in the full visible original form unless the source only shows a Latin-script form.",
     "For multiple authors, include them in Chicago bibliography order. For editors with no author, use ed. or eds. in the contributor field.",
-    "Distinguish a scholarly commentary from a translated edition using the visible book context, not the word translation alone. For a commentary whose scholar supplies introduction, translation, and notes or comparable exegetical work, cite that scholar as the commentary's author in contributor and heading, without trans. or ed. merely because translation is part of the work. A biblical book is the subject/source text here: do not require or invent an original author, or substitute a biblical figure or traditionally attributed writer from memory.",
+    "Distinguish a scholarly commentary from a translated edition using the visible book context, not the word translation alone. For a commentary whose scholar supplies introduction, translation, and notes or comparable exegetical work, cite that scholar as the commentary's author in contributor, without trans. or ed. merely because translation is part of the work. A biblical book is the subject/source text here: do not require or invent an original author, or substitute a biblical figure or traditionally attributed writer from memory.",
     "For that author-led commentary, retain the complete printed credit in visibleEvidence.contributor; do not repeat the same person's own introduction/translation/notes as a separate responsibilityStatement. Keep the observed commentary series, and include its volume only if visible; an absent volume is simply omitted, not announced. Do not use a name or series whitelist to decide commentary authorship.",
     "This does not promote every translator who supplies notes to author. A translation-only edition keeps its explicit translator role; a translated primary-source work keeps its visibly identified original author and separate translator credit. A commentary translated by another person keeps the commentator as author and that edition's translator separately. If the relationship is unclear, preserve the observed credit and report the uncertainty rather than guessing a role.",
     "For collected works, letters, journals or diaries of an explicitly identified original author, cite that original author first; put the observed editors and translators in responsibilityStatement after the title. 'Works of [person]' can identify authorship; merely naming a person as a biography's subject cannot. Do not replace the original author with this edition's editors.",
@@ -189,31 +190,29 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     "Keep personal initials attached to the same name, including initials before a spelled-out given name and multiple editors. Preserve parenthetical dates and numbers that belong to titles; only explicit source locators such as '(Page 4)' are to be omitted.",
     "For an editor who belongs in this volume's citation, format role labels such as General Editor as ed. or eds., not the words General Editor. This formatting rule does not establish contributor identity or override a distinct original author.",
     "If the title page identifies a book-level editor with phrases such as edited by, ouvrage édité par, edited and introduced by, or texte établi par, cite the whole book under that editor with ed. or eds. unless a distinct author is clearly identified.",
-    "Do not treat names introduced only by with the collaboration of, avec la collaboration de, contributors, chapter authors, article authors, or table-of-contents entries as book-level authors/editors. Omit those names from the whole-book heading unless the request is for that specific chapter or article.",
+    "Do not treat names introduced only by with the collaboration of, avec la collaboration de, contributors, chapter authors, article authors, or table-of-contents entries as book-level authors/editors. Omit those names from the whole-book contributor field unless the request is for that specific chapter or article.",
     "Never omit additional named title-page contributors who supply a specific book-level responsibility. Capture their introduction, bibliography, translation, notes, commentary, edition, Latin text, or similar credit as responsibilityStatement after the title. Preserve combined responsibilities in full; do not reduce introduction, translation, and notes to translation alone. The author-led commentary rule above avoids repeating its author's own work.",
     "For translator or responsibility statements, use Chicago-style natural order after the role, such as Translated by 최대형. Prefer the visible original-script name when present; do not invert it as Choi, Dae-Hyung and do not add a bracketed romanization.",
     "For French title-page statements such as 'TEXTE LATIN / INTRODUCTION, BIBLIOGRAPHIE / TRADUCTION ET NOTES / par / René Roques', include: Texte latin, introduction, bibliographie, traduction et notes par René Roques.",
     "Normalize OCR all-caps surnames in responsibility names, such as Laure SOLIGNAC, to normal name capitalization. Omit trailing credential initials and religious/order credentials such as Ph.D., S.J., O.P., and OFM Cap. from all contributor names unless the credential is part of a title.",
-    "Do not put title, subtitle, series, or edition text in contributor. For example, if a title page says 'ADULT LEARNING / Linking Theory and Practice / Second Edition / Laura L. Bierema, Monica Fedeli, Sharan B. Merriam', contributor is the three named people, title is Adult Learning: Linking Theory and Practice, and edition is Second Edition.",
+    "Do not put title, subtitle, series, or edition text in contributor. For example, if a title page says 'ADULT LEARNING / Linking Theory and Practice / Second Edition / Laura L. Bierema, Monica Fedeli, Sharan B. Merriam', contributor is the three named people, title is ADULT LEARNING: Linking Theory and Practice, and edition is Second Edition; display casing is applied by code.",
     "An edition statement such as Second Edition is never the title by itself; put it in edition and keep looking for the actual title.",
-    "Retain this scanned book's visibly identified edition in both edition and heading, including an explicitly stated first edition, revised/expanded designation, or non-English edition wording. Keep edition separate from volume. A printing/impression number, publication year, copyright date, catalogue of other editions, or source edition cited by a translation is not this copy's edition. Never infer a missing edition or promote a printing into one; leave edition empty when not established. Use the same display-ready edition designation in heading and edition, with the original supporting wording in visibleEvidence.edition.",
+    "Retain this scanned book's visibly identified edition in edition, including an explicitly stated first edition, revised/expanded designation, or non-English edition wording. Keep edition separate from volume. A printing/impression number, publication year, copyright date, catalogue of other editions, or source edition cited by a translation is not this copy's edition. Never infer a missing edition or promote a printing into one; leave edition empty when not established. Keep the original supporting wording in visibleEvidence.edition; code formats the edition for display.",
     "Extract series title and series volume/number when they are clearly visible as a separate series statement, especially for commentary series or multi-volume sets. Do not move words from the displayed title block into series.",
     "Look for publication facts on copyright/title-page verso pages and final imprint/copyright pages: publisher name, publication place, and publication year.",
     "Use the copyright/publication statement for this book, not the copyright year of quoted scripture, licensed translations, illustrations, or other reproduced material. Read the full statement to identify whose date it is; do not select a year merely because it is the first, last, or largest number. A street address or postal district is not a person's name or part of the publication city.",
-    "If a page lists both an original or first-publication date and a later printing or edition date, use the later visible printing/edition date for this scanned copy.",
     "Include a visible publication place when clearly identified in the front matter.",
-    "When city, publisher, and year are clearly visible, the entry should end with City: Publisher, Year.",
     "Do not treat the series title as a substitute for publisher information; include both when both are visible.",
     "Include volume, translator, edition, revision/reprint, or editor details only when they are clearly visible and bibliographically important.",
     "For Korean books, publication facts may appear on a final imprint page with labels such as 발행처, 주소, and 초판/2쇄 발행일; use those visible facts when present. Do not include 초판 or 쇄 printing statements as edition unless the source explicitly says 판/edition as a bibliographic edition.",
     "For Korean title pages, the largest title line is usually the main title. A smaller line above it may be a subtitle; cite as main title: subtitle even if the subtitle is printed above the main title.",
     "For Korean author lines, remove role markers such as 지음 and 지은이. Carefully distinguish names such as 이수인 from 이수민; if a Latin hint says Lee Su-in and the page image supports 이수인, use 이수인.",
     "Read Korean publisher names carefully: 꿈미 is not 꾸밈. Prefer final imprint lines labeled 발행처 over cover logos or production credits. If 도서출판 꿈미, coommi, coommi.org, or coommimall appears, publisher is 도서출판 꿈미.",
-    "When visibleEvidence.publisher contains a labeled imprint publisher, copy that exact publisher name into publisher and into the final heading. Do not shorten 도서출판 꿈미 to 꿈미, do not rewrite it as 꾸밈, and do not use a design/production credit as publisher.",
+    "When visibleEvidence.publisher contains a labeled imprint publisher, copy that exact publisher name into publisher. Do not shorten 도서출판 꿈미 to 꿈미, do not rewrite it as 꾸밈, and do not use a design/production credit as publisher.",
     "If place, publisher, or year are not visible, omit only the missing pieces instead of inventing them.",
     "Use the title page for title, contributor identity and responsibility; use the imprint for this scanned edition's publication facts. A library-cataloging block for the current volume may corroborate its series name and exact volume designation, including an observed letter suffix. Do not use catalogue access headings as authors, subject headings as titles, or classification/ISBN numbers as volumes. Cataloging must not override a conflicting visible title-page name. If sources conflict, preserve the directly observed title-page identity and warn about the conflict; leave unresolved series/volume facts absent rather than inventing a resolution.",
-    "Ignore ISBN and classification numbers, copyright boilerplate, table-of-contents lines, and chapter-title lines as citation facts.",
-    "Return JSON only, with this shape: {\"contributor\":\"...\",\"firstContributor\":null,\"title\":\"...\",\"responsibilityStatement\":\"...\",\"series\":\"...\",\"seriesNumber\":\"...\",\"edition\":\"...\",\"city\":\"...\",\"publisher\":\"...\",\"year\":\"...\",\"heading\":\"...\",\"visibleEvidence\":{\"contributor\":\"...\",\"title\":\"...\",\"responsibilityStatement\":\"...\",\"series\":\"...\",\"seriesNumber\":\"...\",\"edition\":\"...\",\"city\":\"...\",\"publisher\":\"...\",\"year\":\"...\",\"heading\":\"...\"},\"warnings\":[\"...\"]}. Replace firstContributor null with the name-components object only when supported as specified above.",
+    "Ignore ISBN/classification numbers, rights-reservation boilerplate, table-of-contents rows and chapter titles as book metadata; retain the relevant imprint/publication statements.",
+    "Return JSON matching the supplied schema. firstContributor is null unless the observed modern name components are established as specified above.",
     "",
     sourceAuthorHint ? `Filename/author hint for bracketed contributor form only: ${sourceAuthorHint}` : "",
     sourceTitleHint ? `Filename/title hint for bracketed English title only: ${sourceTitleHint}` : "",
@@ -262,21 +261,14 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
   const parsed = JSON.parse(responseText);
   logAiCitationSummary(parsed);
   const warnings = normalizeCitationWarnings(parsed?.warnings);
-  const heading = buildAiCitation(parsed, hints);
+  const citationParts = buildCitationParts(parsed, hints, warnings);
+  const heading = citationParts ? assembleCitation(citationParts) : "";
   const evidence = normalizeEvidenceMap(parsed.visibleEvidence || parsed.evidence || {});
-  const supportedTitle = heading && typeof parsed?.title === "string"
-    ? supportedAiField(parsed, evidence, "title")
-    : "";
-  const title = supportedTitle ? formatCitationTitle(normalizeTitleField(supportedTitle, hints?.sourceTitleHint)) : "";
-  const edition = heading && typeof parsed?.edition === "string"
-    ? normalizeEditionStatement(supportedAiField(parsed, evidence, "edition")) : "";
-  if (edition && !headingIncludesEdition(heading, edition, title)) {
-    warnings.push("The edition was read but could not be safely placed in the citation. Add the edition manually.");
-  }
   return {
     heading,
-    title,
-    edition,
+    title: citationParts?.title || "",
+    edition: citationParts?.edition || "",
+    citationParts,
     firstContributor: heading ? normalizeFirstContributor(parsed, evidence) : null,
     note: warnings.length ? `Please review the citation: ${warnings.join(" ")}` : "",
   };
@@ -288,7 +280,7 @@ function normalizeFirstContributor(parsed, evidence) {
       typeof parsed.contributor !== "string" || !parsed.contributor.trim() || !evidence.contributor ||
       !["givenNames", "familyName", "suffix"].every(key => typeof name[key] === "string")) return null;
   const normalized = Object.fromEntries(["givenNames", "familyName", "suffix"]
-    .map(key => [key, name[key].trim().replace(/\s+/g, " ")]));
+    .map(key => [key, normalizeContributorName(name[key].trim().replace(/\s+/g, " "))]));
   if (![normalized.givenNames, normalized.familyName].every(value =>
     /\p{Script=Latin}/u.test(value) && /^[\p{Script=Latin}\p{M} .’'\-]+$/u.test(value))) return null;
   if (normalized.suffix && !/^[\p{Script=Latin}\p{M} .’'\-]+$/u.test(normalized.suffix)) return null;
@@ -315,7 +307,6 @@ function logAiCitationSummary(parsed) {
     city: compactLogValue(parsed.city),
     publisher: compactLogValue(parsed.publisher),
     year: compactLogValue(parsed.year),
-    heading: compactLogValue(parsed.heading),
     evidence: {
       edition: compactLogValue(evidence.edition),
       city: compactLogValue(evidence.city),
@@ -331,76 +322,48 @@ function compactLogValue(value) {
   return cleaned.length > 180 ? `${cleaned.slice(0, 177)}...` : cleaned;
 }
 
-function buildAiCitation(parsed, hints = {}) {
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
-  const { sourceAuthorHint = "", sourceTitleHint = "" } = hints || {};
+function buildCitationParts(parsed, hints = {}, warnings = []) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const evidence = normalizeEvidenceMap(parsed.visibleEvidence || parsed.evidence || {});
-  const supportedContributor = supportedAiField(parsed, evidence, "contributor");
-  const supportedTitle = supportedAiField(parsed, evidence, "title");
-  // Missing or misassigned core fields need review, never reconstruction from
-  // the PDF's hidden OCR layer. In particular an edition is not a book title.
-  if (!supportedContributor || !supportedTitle || looksLikeEditionLine(supportedTitle)) return "";
-  const publicationFields = extractSupportedPublicationFields(parsed, evidence);
-  const edition = typeof parsed.edition === "string"
-    ? normalizeEditionStatement(supportedAiField(parsed, evidence, "edition")) : "";
-  const fallbackHeading = normalizeAiCitationText(
-    reconcileAiHeadingPublication(supportedAiHeading(parsed, evidence), publicationFields)
-  );
-
-  if (fallbackHeading) {
-    return retainHeadingEdition(fallbackHeading, edition,
-      formatCitationTitle(normalizeTitleField(supportedTitle, sourceTitleHint)),
-      supportedAiField(parsed, evidence, "responsibilityStatement", ["responsibility"]),
-      publicationFields);
-  }
-
-  const contributor = normalizeContributorField(
-    normalizeContributorFromEvidence(supportedContributor, evidence.contributor),
-    sourceAuthorHint
-  );
-  const title = normalizeTitleField(supportedTitle, sourceTitleHint);
-  const responsibilityEvidence = evidence.responsibilityStatement || evidence.responsibility || "";
-  const responsibilityStatement = normalizeResponsibilityStatement(
-    supportedAiField(parsed, evidence, "responsibilityStatement", ["responsibility"]),
-    responsibilityEvidence
-  );
-  const series = stripNonTitleLatinBracketedEquivalents(supportedAiField(parsed, evidence, "series"));
-  const seriesNumber = supportedAiField(parsed, evidence, "seriesNumber");
-  const { city, publisher, year } = publicationFields;
-
-  const parts = [];
-  if (contributor) {
-    // Contributor already carries the reader's bibliographic name boundaries.
-    // Guessing them again from spaces/commas corrupts compound and historical names.
-    parts.push(trimTerminalPeriod(normalizeContributorName(contributor)));
-  }
-  if (title) {
-    parts.push(trimTerminalPeriod(formatCitationTitle(title)));
-  }
-  if (responsibilityStatement) {
-    parts.push(trimTerminalPeriod(responsibilityStatement));
-  }
-  if (series || seriesNumber) {
-    parts.push(trimTerminalPeriod([series, seriesNumber].filter(Boolean).join(", ")));
-  }
-  if (edition) {
-    parts.push(trimTerminalPeriod(edition));
-  }
-
-  let citation = parts.length > 0
-    ? parts.join(". ") + "."
-    : fallbackHeading;
-
-  const publication = buildPublicationBlock(city, publisher, year);
-  if (publication && !citationIncludesPublication(citation, publication)) {
-    citation = `${trimTerminalPeriod(citation)}. ${publication}.`;
-  }
-
-  return normalizeAiCitationText(citation);
+  const field = (key, aliases = []) => supportedAiField(parsed, evidence, key, aliases, warnings);
+  const contributor = field("contributor"), title = field("title");
+  // Missing core observations leave manual entry available, never an OCR reconstruction.
+  if (!contributor || !title || looksLikeEditionLine(title)) return null;
+  const year = field("year");
+  const publicationYear = normalizePublicationYear(year, evidence.year);
+  if (year && !publicationYear) warnings.push("Publication year does not match its quoted evidence; enter it manually.");
+  return {
+    contributor: bibliographyContributor(normalizeContributorName(normalizeContributorField(
+      normalizeContributorFromEvidence(contributor, evidence.contributor), hints.sourceAuthorHint)),
+      normalizeFirstContributor(parsed, evidence)),
+    title: formatCitationTitle(normalizeTitleField(title, hints.sourceTitleHint), parsed.title_language, parsed.title_acronyms),
+    responsibilityStatement: normalizeResponsibilityStatement(field("responsibilityStatement", ["responsibility"]),
+      evidence.responsibilityStatement || evidence.responsibility || ""),
+    edition: normalizeEditionStatement(field("edition")),
+    series: stripNonTitleLatinBracketedEquivalents(field("series")),
+    seriesNumber: normalizeVolumeStatement(field("seriesNumber")),
+    city: stripNonTitleLatinBracketedEquivalents(field("city")),
+    publisher: normalizePublisherName(preferLabeledPublisherEvidence(
+      preferFullerOriginalScriptEvidenceValue(field("publisher"), evidence.publisher), evidence.publisher)),
+    year: publicationYear,
+  };
 }
 
-function supportedAiField(parsed, evidence, key, aliases = []) {
-  const value = cleanCitationText([key, ...aliases].map(name => parsed[name]).find(Boolean) || "");
+function assembleCitation(parts) {
+  const bareSeriesNumber = /^[\p{L}\p{N}]+(?:[–-][\p{L}\p{N}]+)*$/u.test(parts.seriesNumber);
+  const series = [parts.series, parts.seriesNumber].filter(Boolean).join(bareSeriesNumber ? " " : ", ");
+  return [parts.contributor, parts.title, parts.responsibilityStatement, parts.edition, series,
+    buildPublicationBlock(parts.city, parts.publisher, parts.year)]
+    .filter(Boolean).map(part => /[.!?。！？]$/u.test(part) ? part : `${part}.`).join(" ");
+}
+
+function normalizeVolumeStatement(value) {
+  return cleanCitationText(value).replace(/^volume\s+(?=[\p{L}\p{N}])/iu, "vol. ");
+}
+
+function supportedAiField(parsed, evidence, key, aliases = [], warnings = []) {
+  const raw = [key, ...aliases].map(name => parsed[name]).find(value => value !== undefined && value !== "");
+  const value = typeof raw === "string" ? cleanCitationText(raw) : "";
   if (!value) {
     return "";
   }
@@ -413,78 +376,24 @@ function supportedAiField(parsed, evidence, key, aliases = []) {
   }
 
   console.warn("Dropped AI citation field without visible evidence", { field: key });
+  warnings.push(`The ${key} field lacks supporting page evidence and was omitted.`);
   return "";
 }
 
-function supportedAiHeading(parsed, evidence) {
-  const value = cleanCitationText(parsed.heading || "");
-  if (!value) {
-    return "";
-  }
-  if (evidence.heading || hasHeadingFieldEvidence(evidence)) {
-    return value;
-  }
-
-  console.warn("Dropped AI citation heading without supporting field evidence");
-  return "";
-}
-
-function hasHeadingFieldEvidence(evidence) {
-  return Boolean(
-    evidence.contributor ||
-    evidence.title ||
-    evidence.responsibilityStatement ||
-    evidence.responsibility ||
-    evidence.series ||
-    evidence.edition ||
-    evidence.city ||
-    evidence.publisher ||
-    evidence.year
-  );
-}
-
-function extractSupportedPublicationFields(parsed, evidence) {
-  const city = stripNonTitleLatinBracketedEquivalents(supportedAiField(parsed, evidence, "city"));
-  const publisher = normalizePublisherName(
-    preferLabeledPublisherEvidence(
-      preferFullerOriginalScriptEvidenceValue(supportedAiField(parsed, evidence, "publisher"), evidence.publisher),
-      evidence.publisher
-    )
-  );
-  const year = normalizePublicationYear(supportedAiField(parsed, evidence, "year"), evidence.year);
-  return { city, publisher, year };
-}
-
-function reconcileAiHeadingPublication(heading, publicationFields) {
-  const cleaned = cleanCitationText(heading);
-  if (!cleaned || !publicationFields?.publisher) {
-    return cleaned;
-  }
-
-  const publication = buildPublicationBlock(publicationFields.city, publicationFields.publisher, publicationFields.year);
-  if (!publication || citationIncludesPublication(cleaned, publication)) {
-    return cleaned;
-  }
-
-  const city = publicationFields.city ? escapeRegExp(publicationFields.city) : "";
-  const year = publicationFields.year ? escapeRegExp(publicationFields.year) : "";
-  const trimmed = trimTerminalPeriod(cleaned);
-
-  if (city && year) {
-    const tailPattern = new RegExp(`(\\.\\s*)${city}\\s*:\\s*[^.]+?,\\s*${year}$`, "u");
-    if (tailPattern.test(trimmed)) {
-      return `${trimmed.replace(tailPattern, `$1${publication}`)}.`;
+function bibliographyContributor(value, name) {
+  // Only reorder an exact complete name with observed boundaries, never its last word.
+  if (!name) return value;
+  const natural = [name.givenNames, name.familyName, name.suffix].filter(Boolean).join(" ");
+  const inverted = [name.familyName, name.givenNames, name.suffix].filter(Boolean).join(", ");
+  for (const first of [inverted, natural]) {
+    if (value === first || value === `${first}.`) return inverted;
+    if (!value.startsWith(first)) continue;
+    const rest = value.slice(first.length);
+    if (/^(?:,\s+|\s+(?:and|&)\s+)/i.test(rest)) {
+      return inverted + rest.replace(/^\s+(and|&)\s+/i, ", $1 ");
     }
   }
-
-  if (year) {
-    const tailPattern = new RegExp(`(\\.\\s*)[^.]+?,\\s*${year}$`, "u");
-    if (tailPattern.test(trimmed)) {
-      return `${trimmed.replace(tailPattern, `$1${publication}`)}.`;
-    }
-  }
-
-  return cleaned;
+  return value;
 }
 
 function normalizeContributorFromEvidence(value, evidenceText = "") {
@@ -519,42 +428,20 @@ function normalizeEditionStatement(edition) {
   if (/^(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)\s+)?(?:printing|impression|reprint)\.?$/i.test(cleaned)) return "";
   if (/^(?:초판\s*)?\d+\s*쇄$/u.test(cleaned)) return "";
   if (/^초판\s*\d+\s*쇄\s*발행(?:일)?/u.test(cleaned)) return "";
-  return cleaned;
-}
-
-function editionDisplayKey(value) {
-  // Compare display abbreviations only; keep the supported title and names intact.
-  return cleanCitationText(value).toLocaleLowerCase("en")
-    .replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth)\b/g,
-      word => String(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"].indexOf(word) + 1))
-    .replace(/\b(\d+)(?:st|nd|rd|th)\b/g, "$1")
-    .replace(/\b(?:edition|ed)\b/g, "ed").replace(/\b(?:revised|rev)\b/g, "rev")
-    .replace(/[\p{P}\s]+/gu, " ").trim();
-}
-
-function headingIncludesEdition(heading, edition, title) {
-  const titleAt = title ? heading.indexOf(title) : -1;
-  const uniqueTitle = titleAt >= 0 && titleAt === heading.lastIndexOf(title);
-  const tail = uniqueTitle ? heading.slice(titleAt + title.length) : heading;
-  return ` ${editionDisplayKey(tail)} `.includes(` ${editionDisplayKey(edition)} `);
-}
-
-function retainHeadingEdition(heading, edition, title, responsibility, publicationFields) {
-  if (!edition || headingIncludesEdition(heading, edition, title)) return heading;
-  const titleAt = title ? heading.indexOf(title) : -1;
-  const uniqueTitle = titleAt >= 0 && titleAt === heading.lastIndexOf(title);
-  let boundary = uniqueTitle ? titleAt + title.length : -1;
-  const responsibilityAt = responsibility ? heading.indexOf(responsibility, boundary) : -1;
-  if (boundary >= 0 && responsibilityAt >= boundary) boundary = responsibilityAt + responsibility.length;
-  if (boundary < 0) {
-    const publication = buildPublicationBlock(publicationFields.city, publicationFields.publisher, publicationFields.year);
-    boundary = publication ? heading.lastIndexOf(publication) : -1;
-  }
-  // If the polished heading has no identifiable span, preserve it and return the
-  // observed edition separately rather than reconstructing its names or title.
-  if (boundary < 0) return heading;
-  const before = heading.slice(0, boundary).trim();
-  return cleanCitationText(`${before}${/[.!?]$/.test(before) ? " " : ". "}${trimTerminalPeriod(edition)}. ${heading.slice(boundary).replace(/^[.\s]+/u, "")}`);
+  const ordinals = "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split(" ");
+  const numbered = number => {
+    const n = Number(number), tail = n % 100;
+    const suffix = tail >= 11 && tail <= 13 ? "th" : ({1: "st", 2: "nd", 3: "rd"}[n % 10] || "th");
+    return `${number}${suffix} ed.`;
+  };
+  return cleaned
+    .replace(/\b(?:revised|rev\.?)\s+(?:edition|ed\.?)(?=$|[\s,;:)])/gi, "rev. ed.")
+    .replace(new RegExp(`\\b(${ordinals.join("|")})\\s+edition\\b`, "gi"),
+      (_match, word) => numbered(ordinals.indexOf(word.toLowerCase()) + 1))
+    .replace(/\b(\d+)(?:st|nd|rd|th)?\s+edition\b/gi, (_match, number) => numbered(number))
+    .replace(/\b(anniversary|expanded|updated)\s+(?:edition|ed\.?)(?=$|[\s,;:)])/gi,
+      (_match, qualifier) => `${qualifier.toLowerCase()} ed.`)
+    .replace(/\b(\d+)(?:st|nd|rd|th)\s+ed\.?(?=$|[\s,;:)])/gi, (_match, number) => numbered(number));
 }
 
 function normalizeEvidenceMap(rawEvidence) {
@@ -575,52 +462,54 @@ function normalizeEvidenceMap(rawEvidence) {
 }
 
 function buildPublicationBlock(city, publisher, year) {
-  if (city && publisher && year) {
-    return `${city}: ${publisher}, ${year}`;
-  }
-  if (city && publisher) {
-    return `${city}: ${publisher}`;
-  }
-  if (publisher && year) {
-    return `${publisher}, ${year}`;
-  }
-  return publisher || year || city || "";
+  const imprint = [city, publisher].filter(Boolean).join(": ");
+  return [imprint, year].filter(Boolean).join(", ");
 }
 
 function normalizePublicationYear(year, evidenceText = "") {
-  const cleanedYear = cleanCitationText(year);
-  const evidence = cleanCitationText(evidenceText);
-  if (!evidence) {
-    return cleanedYear;
-  }
-
-  const KoreanIssueDatePattern = /(?:\d+\s*쇄|\d+\s*판|개정판|증보판|재판)\s*발행(?:일)?\s*(\d{4})/gu;
-  const issueYears = [...evidence.matchAll(KoreanIssueDatePattern)]
-    .map(match => match[1])
-    .filter(Boolean);
-  if (issueYears.length > 0) {
-    return issueYears[issueYears.length - 1];
-  }
-
-  return cleanedYear;
-}
-
-function citationIncludesPublication(citation, publication) {
-  return citation.toLowerCase().includes(publication.toLowerCase());
+  const value = cleanCitationText(year);
+  const digits = value.replace(/[\[\]]/g, "");
+  return /^(?:\d{4}|\[\d{4}\])$/.test(value) &&
+    new RegExp(`(?<!\\d)${digits}(?!\\d)`).test(cleanCitationText(evidenceText)) ? value : "";
 }
 
 function trimTerminalPeriod(text) {
   return String(text || "").replace(/[.\s]+$/g, "").trim();
 }
 
-function formatCitationTitle(title) {
-  const cleaned = moveTrailingNonLatinTitleTranslationIntoBrackets(
-    mergeSplitNonLatinTitleTranslations(trimTerminalPeriod(title))
-  );
-  return cleanCitationText(cleaned.replace(/\b[\p{Lu}][\p{Lu}'’-]{2,}\b/gu, word => {
-    if (/^(II|III|IV|IX|VI|VII|VIII|USA|UK|US|PDF|ISBN)$/u.test(word)) return word;
-    return word.charAt(0).toLocaleUpperCase("en") + word.slice(1).toLocaleLowerCase("en");
-  }));
+function formatCitationTitle(title, language = "unknown", acronyms = []) {
+  const cleaned = cleanCitationText(moveTrailingNonLatinTitleTranslationIntoBrackets(
+    mergeSplitNonLatinTitleTranslations(trimTerminalPeriod(title))));
+  if (/^(?:en|eng|english)$/i.test(language || "")) return englishTitleCase(cleaned, acronyms);
+  // Non-Latin originals keep their observed casing; their English equivalent is display-only.
+  if (containsNonLatinScript(cleaned)) {
+    return cleaned.replace(/\[([^\[\]]+)\]$/u, (match, equivalent) =>
+      containsNonLatinScript(equivalent) ? match : `[${englishTitleCase(equivalent, acronyms)}]`);
+  }
+  return cleaned;
+}
+
+function englishTitleCase(text, acronyms = []) {
+  const words = [...text.matchAll(/\p{L}[\p{L}\p{M}]*(?:['’]\p{L}[\p{L}\p{M}]*)*/gu)];
+  const upper = text === text.toLocaleUpperCase("en");
+  const keep = new Set(Array.isArray(acronyms) ? acronyms.filter(value => typeof value === "string" && value === value.toLocaleUpperCase("en")) : []);
+  const small = /^(?:a|an|the|and|but|or|nor|for|so|yet|as|at|by|from|in|of|on|per|to|via|with)$/i;
+  const roman = /^(?=[MDCLXVI]+$)M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/;
+  let result = "", cursor = 0;
+  words.forEach((match, index) => {
+    const word = match[0], before = text.slice(cursor, match.index);
+    let display = word;
+    if (/^[\p{Script=Latin}\p{M}'’]+$/u.test(word) && !keep.has(word) && !roman.test(word) &&
+        !(word.length === 1 && word === word.toUpperCase()) &&
+        !(word === word.toUpperCase() && !upper) && !(/[a-z]/.test(word) && /[A-Z]/.test(word.slice(1)))) {
+      const lower = word.toLocaleLowerCase("en");
+      display = small.test(lower) && index > 0 && index < words.length - 1 && !/[:.!?—–]\s*$/.test(before)
+        ? lower : lower[0].toUpperCase() + lower.slice(1);
+    }
+    result += before + display;
+    cursor = match.index + word.length;
+  });
+  return result + text.slice(cursor);
 }
 
 function mergeSplitNonLatinTitleTranslations(text) {
@@ -822,7 +711,7 @@ function extractOriginalScriptResponsibilityName(text) {
 
 function normalizeContributorName(text) {
   return stripNameCredentials(text)
-    .replace(/[.,;:]+$/g, "")
+    .replace(/[,;:]+$/g, "")
     .replace(/\b[\p{L}'’-]+\b/gu, word => (
       word.length > 1 && word === word.toLocaleUpperCase("fr")
         ? word.charAt(0).toLocaleUpperCase("fr") + word.slice(1).toLocaleLowerCase("fr")
