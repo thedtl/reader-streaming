@@ -680,6 +680,26 @@ test("AI structured responsibility field is normalized before citation assembly"
   );
 });
 
+test("responsibility credits without by or par preserve proper-name casing", async () => {
+  // Mocked supported fields check formatting only, not AI selection of book-level roles.
+  for (const responsibilityStatement of [
+    "Introduction and Notes: Jane Smith and John McDowell",
+    "Herausgegeben von María de la Cruz",
+    "Übersetzung: Anne-Marie d’Arcy",
+  ]) {
+    const parsedAiResponse = {
+      contributor: "Smith, Jane", title: "A Test Work", responsibilityStatement,
+      visibleEvidence: { contributor: "Jane Smith", title: "A Test Work", responsibilityStatement },
+    };
+    const before = JSON.stringify(parsedAiResponse);
+    const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse });
+    assert.equal(result.citationParts.responsibilityStatement, responsibilityStatement);
+    assert.equal(result.heading, `Smith, Jane. A Test Work. ${responsibilityStatement}.`);
+    assert.equal(JSON.stringify(parsedAiResponse), before);
+    assert.equal(result.providerCallCount, 1);
+  }
+});
+
 test("credential initials are removed without changing supplied contributor order", async () => {
   const result = await requestSuggestion({
     env: { OPENAI_API_KEY: "fake" },
@@ -970,7 +990,8 @@ test("AI heading publication tail is reconciled with visible publisher evidence"
   assert.doesNotMatch(result.heading, /서울시: 꾸밈/);
 });
 
-test("AI editor role labels are normalized in final headings", async () => {
+test("model-selected current-volume General Editor remains a contributor with an abbreviated role", async () => {
+  // Scope is supplied by the mocked reader; this checks assembly, not image-reading accuracy.
   const result = await requestSuggestion({
     env: { OPENAI_API_KEY: "fake" },
     lines: [],
@@ -1000,7 +1021,7 @@ test("AI editor role labels are normalized in final headings", async () => {
   assert.doesNotMatch(result.heading, /General Editor|and ed\./);
 });
 
-test("structured editor contributors keep ed. with the author name", async () => {
+test("model-selected current-volume editor keeps ed. with the contributor name", async () => {
   const result = await requestSuggestion({
     env: { OPENAI_API_KEY: "fake" },
     lines: [],
@@ -1165,7 +1186,10 @@ test("Worker sends the same front and imprint images to the pinned Luna Response
   assert.match(prompt, /박성덕 \[Park Sung-deok\]/);
   assert.match(prompt, /Do not use a translated title, filename, URL slug, MMS ID, or other source identifier as the bracketed contributor form/);
   assert.match(prompt, /cite that original author first/);
-  assert.match(prompt, /general editor of the set is not automatically the editor of this volume/);
+  assert.match(prompt, /Exclude series\/set-only editorial credits from both contributor and responsibilityStatement/);
+  assert.match(prompt, /Retain that person's separately established book\/volume responsibility if the pages identify one, citing only that responsibility/);
+  assert.match(prompt, /retain a genuine current-volume editor even when the printed designation is General Editor/);
+  assert.match(prompt, /Retain additional named contributors only when the pages explicitly establish their specific responsibility for this book\/volume/);
   assert.match(prompt, /Preserve the collective work title, this volume's specific title/);
   assert.match(prompt, /Distinguish a scholarly commentary from a translated edition/);
   assert.match(prompt, /do not require or invent an original author/);

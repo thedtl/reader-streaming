@@ -276,3 +276,14 @@ later unchanged printings do not automatically replace it. Exact acronym tokens,
 compound surnames, edition/volume suffixes and punctuation survive display formatting.
 72 offline Worker tests pass, including reader controls. No extra request, image
 coverage change, provider call or measured claim about fresh reading accuracy.
+
+## Contributor scope and name preservation — 2026-12-01
+
+Series/set-only editorial credits are explicitly excluded from contributor and
+responsibility fields. A separately established current-book/volume responsibility
+is retained, including a genuine volume General Editor or another role held by the
+same person. No person/series blacklist or extra inference request is added.
+Responsibility formatting now preserves names when no by/par boundary is observed;
+the streaming generator's matching formatter uses the same rule. The prior whole-line
+sentence-casing fallback lowercased proper names and initials. 73 Worker and 52
+generator checks pass; mocked scope controls do not prove a new image read is correct.
