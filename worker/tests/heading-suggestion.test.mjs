@@ -246,21 +246,29 @@ test("an absent publication year is not borrowed from the title or legacy headin
   assert.equal(result.providerCallCount, 1);
 });
 
-test("display casing preserves observed acronyms without repairing differently read letters", async () => {
+test("title and subtitle casing preserves observed acronyms without repairing differently read letters", async () => {
   for (const [title, title_acronyms, displayed] of [
     ["The ASCA National Model", [], "The ASCA National Model"],
     ["A Guide to the LXX", [], "A Guide to the LXX"],
     ["THE ASCA NATIONAL MODEL", ["ASCA"], "The ASCA National Model"],
     ["CARE FOR ALL", [], "Care for All"],
     ["The Asca National Model", ["ASCA"], "The Asca National Model"],
+    ["THE AMNESTY OF GRACE: Justification by Faith from a Latin American Perspective", [], "The Amnesty of Grace: Justification by Faith from a Latin American Perspective"],
+    ["The Amnesty of Grace: JUSTIFICATION BY FAITH", [], "The Amnesty of Grace: Justification by Faith"],
+    ["THE AMNESTY OF GRACE: JUSTIFICATION BY FAITH", [], "The Amnesty of Grace: Justification by Faith"],
+    ["THE ASCA NATIONAL MODEL: A Guide to the LXX", ["ASCA", "LXX"], "The ASCA National Model: A Guide to the LXX"],
+    ["The ASCA National Model: A GUIDE TO THE LXX", ["ASCA", "LXX"], "The ASCA National Model: A Guide to the LXX"],
+    ["The WORD We Read: A View of the TEXT", [], "The WORD We Read: A View of the TEXT"],
+    ["John 1:1 in the LXX: A Study", ["LXX"], "John 1:1 in the LXX: A Study"],
   ]) {
     const parsedAiResponse = { contributor: "Smith, Jane", title, title_acronyms, title_language: "english",
       visibleEvidence: { contributor: "Jane Smith", title } };
+    const before = JSON.stringify(parsedAiResponse);
     const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse });
     assert.equal(result.title, displayed);
     assert.equal(result.citationParts.title, displayed);
     assert.equal(result.heading, `Smith, Jane. ${displayed}.`);
-    assert.equal(parsedAiResponse.title, title);
+    assert.equal(JSON.stringify(parsedAiResponse), before);
     assert.equal(result.providerCallCount, 1);
   }
 });

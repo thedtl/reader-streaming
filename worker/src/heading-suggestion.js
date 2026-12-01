@@ -490,6 +490,13 @@ function formatCitationTitle(title, language = "unknown", acronyms = []) {
 }
 
 function englishTitleCase(text, acronyms = []) {
+  // Existing title/subtitle punctuation defines display spans, not a new reading.
+  // Do not split numeric references such as John 3:16 or discard separators.
+  return text.split(/(:\s+)/).map((part, index) =>
+    index % 2 ? part : englishTitleCasePart(part, acronyms)).join("");
+}
+
+function englishTitleCasePart(text, acronyms) {
   const words = [...text.matchAll(/\p{L}[\p{L}\p{M}]*(?:['’]\p{L}[\p{L}\p{M}]*)*/gu)];
   const upper = text === text.toLocaleUpperCase("en");
   const keep = new Set(Array.isArray(acronyms) ? acronyms.filter(value => typeof value === "string" && value === value.toLocaleUpperCase("en")) : []);

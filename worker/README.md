@@ -287,3 +287,12 @@ Responsibility formatting now preserves names when no by/par boundary is observe
 the streaming generator's matching formatter uses the same rule. The prior whole-line
 sentence-casing fallback lowercased proper names and initials. 73 Worker and 52
 generator checks pass; mocked scope controls do not prove a new image read is correct.
+
+## Title/subtitle capitalization — 2026-12-01
+
+Apply English display casing separately across existing colon-space boundaries.
+A mixed-case subtitle no longer makes an ALL-CAPS main title look like acronyms;
+exact observed acronyms, Roman numerals and numeric references stay intact.
+No provider/schema change, extra call, raw-reading repair or manual-edit change.
+73 Worker and 53 generator checks pass, covering both capitalization directions,
+ASCA/LXX, full title italics and manual edits; these are formatting/transport tests.
