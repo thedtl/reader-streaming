@@ -498,7 +498,6 @@ function englishTitleCase(text, acronyms = []) {
 
 function englishTitleCasePart(text, acronyms) {
   const words = [...text.matchAll(/\p{L}[\p{L}\p{M}]*(?:['’]\p{L}[\p{L}\p{M}]*)*/gu)];
-  const upper = text === text.toLocaleUpperCase("en");
   const keep = new Set(Array.isArray(acronyms) ? acronyms.filter(value => typeof value === "string" && value === value.toLocaleUpperCase("en")) : []);
   const small = /^(?:a|an|the|and|but|or|nor|for|so|yet|as|at|by|from|in|of|on|per|to|via|with)$/i;
   const roman = /^(?=[MDCLXVI]+$)M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/;
@@ -508,7 +507,7 @@ function englishTitleCasePart(text, acronyms) {
     let display = word;
     if (/^[\p{Script=Latin}\p{M}'’]+$/u.test(word) && !keep.has(word) && !roman.test(word) &&
         !(word.length === 1 && word === word.toUpperCase()) &&
-        !(word === word.toUpperCase() && !upper) && !(/[a-z]/.test(word) && /[A-Z]/.test(word.slice(1)))) {
+        !(/[a-z]/.test(word) && /[A-Z]/.test(word.slice(1)))) {
       const lower = word.toLocaleLowerCase("en");
       display = small.test(lower) && index > 0 && index < words.length - 1 && !/[:.!?—–]\s*$/.test(before)
         ? lower : lower[0].toUpperCase() + lower.slice(1);

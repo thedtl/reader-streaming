@@ -248,7 +248,7 @@ test("an absent publication year is not borrowed from the title or legacy headin
 
 test("title and subtitle casing preserves observed acronyms without repairing differently read letters", async () => {
   for (const [title, title_acronyms, displayed] of [
-    ["The ASCA National Model", [], "The ASCA National Model"],
+    ["The ASCA National Model", ["ASCA"], "The ASCA National Model"],
     ["A Guide to the LXX", [], "A Guide to the LXX"],
     ["THE ASCA NATIONAL MODEL", ["ASCA"], "The ASCA National Model"],
     ["CARE FOR ALL", [], "Care for All"],
@@ -258,7 +258,10 @@ test("title and subtitle casing preserves observed acronyms without repairing di
     ["THE AMNESTY OF GRACE: JUSTIFICATION BY FAITH", [], "The Amnesty of Grace: Justification by Faith"],
     ["THE ASCA NATIONAL MODEL: A Guide to the LXX", ["ASCA", "LXX"], "The ASCA National Model: A Guide to the LXX"],
     ["The ASCA National Model: A GUIDE TO THE LXX", ["ASCA", "LXX"], "The ASCA National Model: A Guide to the LXX"],
-    ["The WORD We Read: A View of the TEXT", [], "The WORD We Read: A View of the TEXT"],
+    ["The WORD We Read: A View of the TEXT", [], "The Word We Read: A View of the Text"],
+    ["Orchestrating Connection: How to Build PURPOSEFUL COMMUNITY in a Tribal World", [], "Orchestrating Connection: How to Build Purposeful Community in a Tribal World"],
+    ["The ASCA Model: PURPOSEFUL COMMUNITY in the LXX", ["ASCA", "LXX"], "The ASCA Model: Purposeful Community in the LXX"],
+    ["McKnight and iPhone: CHAPTER IV in Context", [], "McKnight and iPhone: Chapter IV in Context"],
     ["John 1:1 in the LXX: A Study", ["LXX"], "John 1:1 in the LXX: A Study"],
   ]) {
     const parsedAiResponse = { contributor: "Smith, Jane", title, title_acronyms, title_language: "english",

@@ -78,6 +78,10 @@ numbers.
 
 ## Citation metadata
 
+Automatic English title/subtitle casing preserves exact observed acronyms and
+Roman numerals, not ordinary words printed in capitals for emphasis. Raw scan
+fields and manually edited citations stay unchanged; no extra AI call is added.
+
 Released 2026-11-05: metadata scanning uses `gpt-5.6-luna` through OpenAI's
 Responses API, matching the experimental bookmarker's model and credential.
 It sends the same capped page images and citation prompt in one request, with
