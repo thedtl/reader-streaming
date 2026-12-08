@@ -9,6 +9,10 @@ const CITATION_SCHEMA = {
     ...CITATION_TEXT_FIELDS,
     title_language: { type: "string" },
     title_acronyms: { type: "array", items: { type: "string" } },
+    title_prose_capitals: { type: ["array", "null"], items: { type: "string" } },
+    series_language: { type: "string" },
+    series_acronyms: { type: "array", items: { type: "string" } },
+    series_prose_capitals: { type: ["array", "null"], items: { type: "string" } },
     firstContributor: {
       anyOf: [
         { type: "null" },
@@ -23,7 +27,7 @@ const CITATION_SCHEMA = {
     },
     warnings: { type: "array", items: { type: "string" } },
   },
-  required: [...Object.keys(CITATION_TEXT_FIELDS), "title_language", "title_acronyms", "firstContributor", "visibleEvidence", "warnings"],
+  required: [...Object.keys(CITATION_TEXT_FIELDS), "title_language", "title_acronyms", "title_prose_capitals", "series_language", "series_acronyms", "series_prose_capitals", "firstContributor", "visibleEvidence", "warnings"],
 };
 const NAME_CREDENTIAL_PATTERN = String.raw`(?:o\.?\s*f\.?\s*m\.?(?:\s*cap\.?)?|ofm\s*cap\.?|ofmcap|ofin\s*cap\.?|ofincap|s\.?\s*j\.?|o\.?\s*p\.?|o\.?\s*s\.?\s*b\.?|o\.?\s*c\.?\s*s\.?\s*o\.?|c\.?\s*s\.?\s*r\.?|s\.?\s*d\.?\s*b\.?|c\.?\s*s\.?\s*c\.?|ph\.?\s*d\.?|d\.?\s*phil\.?|m\.?\s*div\.?|th\.?\s*d\.?|d\.?\s*min\.?|ed\.?\s*d\.?|psy\.?\s*d\.?|s\.?\s*t\.?\s*d\.?|s\.?\s*t\.?\s*l\.?|j\.?\s*c\.?\s*d\.?|j\.?\s*d\.?|m\.?\s*d\.?|d\.?\s*d\.?|m\.?\s*s\.?\s*w\.?|l\.?\s*c\.?\s*s\.?\s*w\.?|l\.?\s*m\.?\s*s\.?\s*w\.?|m\.?\s*b\.?\s*a\.?|r\.?\s*n\.?|m\.\s*a\.|b\.\s*a\.|m\.\s*s\.|b\.\s*s\.)`;
 const COMMA_NAME_CREDENTIAL_PATTERN = String.raw`(?:${NAME_CREDENTIAL_PATTERN}|m\s*a|b\s*a|m\s*s|b\s*s)`;
@@ -163,6 +167,8 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     "If a field is likely but not explicitly visible, leave that field blank. Do not fill gaps from general knowledge, catalogs, memory, or assumptions.",
     "Return the observed bibliographic fields only; code assembles the bibliography, footnote and Short Display from those same fields. There is no separate heading to write. Missing fields stay empty; do not duplicate facts across fields to make a complete-looking citation.",
     "Keep the title's observed wording and capitalization, including its attached subtitle. Record title_language (english, another observed language, or unknown). In title_acronyms copy exact uppercase title/subtitle tokens established as abbreviations or initialisms by the supplied page context. Entirely capitalized typography alone does not establish an acronym; never repair spelling or invent an expansion. Code applies English Title Case for display while preserving these tokens and mixed-case names.",
+    "Likewise keep series wording and capitalization as observed, with series_language and series_acronyms describing that field independently of the book title. A series may be in a different language. Copy only exact uppercase series tokens established as abbreviations or initialisms by page context, not ordinary words printed in capitals for display. Use unknown and an empty array when not observed; do not expand abbreviated series names. Code applies the same English Title Case for series display without changing the observation.",
+    "For each non-English title or series, classify the words whose meaning or grammatical role in the observed phrase requires a capital in that language's normal prose: proper names, German nouns, and comparable language-specific terms. Copy those exact individual source words (not a rewritten title) into title_prose_capitals or series_prose_capitals. Classify words after apostrophes separately from elided prefixes. Do not select words merely because typography is capitalized or because they start the title/subtitle; code handles those boundaries. Use [] when none qualify, null when the language or classification is unresolved, and explain uncertainty in warnings. English uses Title Case; non-English uses sentence case, retaining these words and acronyms. Never add missing accents or reconstruct hidden internal capitals.",
     "Distinguish the actual book/volume title page from a series-title leaf, half-title, catalogue, jacket or other-volume list. Observe the complete title and its attached subtitle together. A shared multi-volume work title belongs with its individual volume title/designation in title; an independently identified publisher series belongs in series with its observed printable designation in seriesNumber. Keep both when distinct, but do not repeat the same collective title as both book and series. Resolve that relationship from the visible pages, not font size, page order, remembered catalogues or similarity to another volume. Preserve editor roles where this volume visibly supplies them.",
     "For seriesNumber, copy the complete visible designation, including any letter suffix: code abbreviates an observed Volume label to vol.; a bare number stays bare. Never invent a Volume label. Keep an observed edition statement in edition, separate from title and series.",
     "Select year from the publication statement for the edition being cited, with its supporting statement in visibleEvidence.year. A later unchanged printing/impression or copyright renewal is not a new edition's publication date. A genuine reprint edition may have its own publication statement. Distinguish those roles, the original/source edition, and years that are the subject of a title. Do not choose the newest, oldest, first or last year by position. Return the selected four-digit year, retaining printed uncertainty brackets if applicable; if its role is unresolved, leave year empty and explain in warnings. Never combine one edition's date with another edition's publisher.",
@@ -332,15 +338,17 @@ function buildCitationParts(parsed, hints = {}, warnings = []) {
   const year = field("year");
   const publicationYear = normalizePublicationYear(year, evidence.year);
   if (year && !publicationYear) warnings.push("Publication year does not match its quoted evidence; enter it manually.");
+  const series = stripNonTitleLatinBracketedEquivalents(field("series"));
   return {
     contributor: bibliographyContributor(normalizeContributorName(normalizeContributorField(
       normalizeContributorFromEvidence(contributor, evidence.contributor), hints.sourceAuthorHint)),
       normalizeFirstContributor(parsed, evidence)),
-    title: formatCitationTitle(normalizeTitleField(title, hints.sourceTitleHint), parsed.title_language, parsed.title_acronyms),
+    title: formatCitationTitle(normalizeTitleField(title, hints.sourceTitleHint), parsed.title_language, parsed.title_acronyms, parsed.title_prose_capitals),
     responsibilityStatement: normalizeResponsibilityStatement(field("responsibilityStatement", ["responsibility"]),
       evidence.responsibilityStatement || evidence.responsibility || ""),
     edition: normalizeEditionStatement(field("edition")),
-    series: stripNonTitleLatinBracketedEquivalents(field("series")),
+    series: /^(?:en|eng|english)$/i.test(parsed.series_language || "") ? englishTitleCase(series, parsed.series_acronyms)
+      : sentenceTitleCase(series, parsed.series_language, parsed.series_acronyms, parsed.series_prose_capitals),
     seriesNumber: normalizeVolumeStatement(field("seriesNumber")),
     city: stripNonTitleLatinBracketedEquivalents(field("city")),
     publisher: normalizePublisherName(preferLabeledPublisherEvidence(
@@ -477,16 +485,40 @@ function trimTerminalPeriod(text) {
   return String(text || "").replace(/[.\s]+$/g, "").trim();
 }
 
-function formatCitationTitle(title, language = "unknown", acronyms = []) {
+function formatCitationTitle(title, language = "unknown", acronyms = [], proseCapitals = null) {
   const cleaned = cleanCitationText(moveTrailingNonLatinTitleTranslationIntoBrackets(
     mergeSplitNonLatinTitleTranslations(trimTerminalPeriod(title))));
   if (/^(?:en|eng|english)$/i.test(language || "")) return englishTitleCase(cleaned, acronyms);
-  // Non-Latin originals keep their observed casing; their English equivalent is display-only.
+  // Format an English equivalent separately from the original-language title.
   if (containsNonLatinScript(cleaned)) {
-    return cleaned.replace(/\[([^\[\]]+)\]$/u, (match, equivalent) =>
-      containsNonLatinScript(equivalent) ? match : `[${englishTitleCase(equivalent, acronyms)}]`);
+    const equivalent = cleaned.match(/\[([^\[\]]+)\]$/u);
+    if (equivalent && !containsNonLatinScript(equivalent[1])) {
+      return sentenceTitleCase(cleaned.slice(0, equivalent.index), language, acronyms, proseCapitals) +
+        `[${englishTitleCase(equivalent[1], acronyms)}]`;
+    }
   }
-  return cleaned;
+  return sentenceTitleCase(cleaned, language, acronyms, proseCapitals);
+}
+
+function sentenceTitleCase(text, language, acronyms = [], proseCapitals = null) {
+  // Missing semantic observations are not permission to guess proper names or German nouns.
+  if (!Array.isArray(proseCapitals) || !language || /^(?:unknown|other|und)$/i.test(language)) return text;
+  const locale = /^(?:tr|tur|turkish)$/i.test(language) ? "tr" : /^(?:az|aze|azerbaijani)$/i.test(language) ? "az" : "und";
+  const keep = new Set(Array.isArray(acronyms) ? acronyms.filter(word => typeof word === "string" && word === word.toLocaleUpperCase(locale)) : []);
+  const capitals = new Set(proseCapitals.filter(word => typeof word === "string"));
+  const roman = /^(?=[MDCLXVI]+$)M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/;
+  return text.split(/(:\s+)/).map((part, index) => {
+    if (index % 2) return part;
+    let first = true;
+    return part.replace(/\p{L}[\p{L}\p{M}]*/gu, (word, offset) => {
+      const initial = first;
+      first = false;
+      const lower = word.toLocaleLowerCase(locale);
+      if (keep.has(word) || (roman.test(word) && !/^['’]\p{L}/u.test(part.slice(offset + word.length))) ||
+          (word !== word.toLocaleUpperCase(locale) && /\p{Lu}/u.test(word.slice(1)))) return word;
+      return initial || capitals.has(word) ? lower[0].toLocaleUpperCase(locale) + lower.slice(1) : lower;
+    });
+  }).join("");
 }
 
 function englishTitleCase(text, acronyms = []) {

@@ -78,9 +78,14 @@ numbers.
 
 ## Citation metadata
 
-Automatic English title/subtitle casing preserves exact observed acronyms and
+Automatic English title/subtitle and series casing preserves exact observed acronyms and
 Roman numerals, not ordinary words printed in capitals for emphasis. Raw scan
 fields and manually edited citations stay unchanged; no extra AI call is added.
+Series language and acronym observations are independent of the book title.
+Non-English titles/series use sentence case with exact words classified in the
+same scan as requiring prose capitals (proper names, German nouns, etc.). Unknown
+language or unresolved classifications retain observed casing for manual review;
+never add accents, infer subtitle boundaries or reconstruct hidden name spelling.
 
 Released 2026-11-05: metadata scanning uses `gpt-5.6-luna` through OpenAI's
 Responses API, matching the experimental bookmarker's model and credential.

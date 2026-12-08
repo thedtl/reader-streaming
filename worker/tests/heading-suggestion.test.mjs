@@ -276,7 +276,7 @@ test("title and subtitle casing preserves observed acronyms without repairing di
   }
 });
 
-test("foreign and language-unknown titles keep observed case instead of English title rules", async () => {
+test("legacy or language-unknown titles keep observed case without prose-capital evidence", async () => {
   for (const title_language of ["french", undefined]) {
     const title = "Le monde où vivait Jésus";
     const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse: {
@@ -285,6 +285,65 @@ test("foreign and language-unknown titles keep observed case instead of English 
     } });
     assert.equal(result.title, title);
     assert.equal(result.heading, `Cousin, Hugues, ed. ${title}.`);
+  }
+});
+
+test("non-English titles and series use sentence case with observed linguistic capitals", async () => {
+  for (const [title, language, capitals, acronyms, expected] of [
+    ["DISCIPLE AUJOURD’HUI 10 ASPECTS FONDAMENTAUX DE LA VIE CHRÉTIENNE", "french", [], [],
+      "Disciple aujourd’hui 10 aspects fondamentaux de la vie chrétienne"],
+    ["LA BIBLE À PARIS: UNE LECTURE DE JEAN", "french", ["BIBLE", "PARIS", "JEAN"], [], "La Bible à Paris: Une lecture de Jean"],
+    ["UNE HISTOIRE D’ISRAËL ET DE L’ASCA DANS LA LXX", "fr", ["ISRAËL"], ["ASCA", "LXX"], "Une histoire d’Israël et de l’ASCA dans la LXX"],
+    ["DIE THEOLOGIE DES PAULUS: STUDIEN ZUM NEUEN TESTAMENT", "german", ["THEOLOGIE", "PAULUS", "STUDIEN", "NEUEN", "TESTAMENT"], [],
+      "Die Theologie des Paulus: Studien zum Neuen Testament"],
+    ["LA HISTORIA DE ESPAÑA: UNA INTRODUCCIÓN", "spanish", ["ESPAÑA"], [], "La historia de España: Una introducción"],
+    ["ÉTUDE DE JEAN 3:16 ET DE McKnight", "fr", ["JEAN", "McKnight"], [], "Étude de Jean 3:16 et de McKnight"],
+    ["İNSAN VE İNANÇ", "turkish", [], [], "İnsan ve inanç"],
+    ["Η ΑΓΆΠΗ ΤΟΥ ΘΕΟΎ", "greek", ["ΘΕΟΎ"], [], "Η αγάπη του Θεού"],
+    ["성경 연구", "korean", [], [], "성경 연구"],
+    ["UNE ÉTUDE", "unknown", [], [], "UNE ÉTUDE"],
+    ["UNE ÉTUDE", "french", null, [], "UNE ÉTUDE"],
+  ]) {
+    const parsedAiResponse = { contributor: "Denault, Pascal", title, series: title,
+      title_language: language, title_prose_capitals: capitals, title_acronyms: acronyms,
+      series_language: language, series_prose_capitals: capitals, series_acronyms: acronyms,
+      visibleEvidence: { contributor: "Pascal Denault", title, series: title } };
+    const before = JSON.stringify(parsedAiResponse);
+    const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse });
+    assert.equal(result.title, expected);
+    assert.equal(result.citationParts.title, expected);
+    assert.equal(result.citationParts.series, expected);
+    assert.equal(JSON.stringify(parsedAiResponse), before);
+    assert.equal(result.providerCallCount, 1);
+  }
+});
+
+test("English series normalize display capitals with their own language and acronym evidence", async () => {
+  for (const [series, series_language, series_acronyms, displayed] of [
+    ["CRITICAL ISSUES IN BIBLICAL COUNSELING", "english", [], "Critical Issues in Biblical Counseling"],
+    ["Critical Issues in BIBLICAL COUNSELING", "english", [], "Critical Issues in Biblical Counseling"],
+    ["ASCA STUDIES IN THE LXX", "english", ["ASCA", "LXX"], "ASCA Studies in the LXX"],
+    ["Asca STUDIES", "english", ["ASCA"], "Asca Studies"],
+    ["McKnight STUDIES: READINGS IN JOHN 3:16", "english", [], "McKnight Studies: Readings in John 3:16"],
+    ["ÉTUDES BIBLIQUES", "french", [], "Études bibliques"],
+    ["WUNT", "german", ["WUNT"], "WUNT"],
+    ["UNCLASSIFIED SERIES", undefined, [], "UNCLASSIFIED SERIES"],
+    ["성경 연구", "korean", [], "성경 연구"],
+  ]) {
+    // Series language is independent of book-title language, in either direction.
+    const title_language = series_language === "english" ? "unknown" : "english";
+    const parsedAiResponse = { contributor: "Baker, Ernie", title: "Biblical Counseling and the Psychologies",
+      title_language, series, series_language, series_acronyms, series_prose_capitals: [], seriesNumber: "40B",
+      city: "Wapwallopen", publisher: "Shepherd Press", year: "2023",
+      visibleEvidence: { contributor: "Ernie Baker", title: "Biblical Counseling and the Psychologies",
+        series, seriesNumber: "40B", city: "Wapwallopen", publisher: "Shepherd Press", year: "2023" } };
+    const before = JSON.stringify(parsedAiResponse);
+    const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse });
+    assert.equal(result.citationParts.series, displayed);
+    assert.equal(result.citationParts.seriesNumber, "40B");
+    assert.equal(result.heading, `Baker, Ernie. Biblical Counseling and the Psychologies. ${displayed} 40B. Wapwallopen: Shepherd Press, 2023.`);
+    assert.equal(JSON.stringify(parsedAiResponse), before);
+    assert.equal(result.providerCallCount, 1);
   }
 });
 
@@ -1184,6 +1243,11 @@ test("Worker sends the same front and imprint images to the pinned Luna Response
   assert.equal(Object.hasOwn(schema.properties, "heading"), false);
   assert.deepEqual(schema.properties.title_acronyms, { type: "array", items: { type: "string" } });
   assert.deepEqual(schema.properties.title_language, { type: "string" });
+  assert.deepEqual(schema.properties.series_acronyms, { type: "array", items: { type: "string" } });
+  assert.deepEqual(schema.properties.series_language, { type: "string" });
+  for (const field of ["title_prose_capitals", "series_prose_capitals"]) {
+    assert.deepEqual(schema.properties[field], { type: ["array", "null"], items: { type: "string" } });
+  }
   assert.deepEqual(Object.keys(schema.properties.visibleEvidence.properties).sort(), [
     "contributor", "title", "responsibilityStatement", "series", "seriesNumber", "edition", "city", "publisher", "year",
   ].sort());
