@@ -78,6 +78,13 @@ numbers.
 
 ## Citation metadata
 
+Observed English series designations such as NUMBER TWO display as no. 2;
+letter suffixes and Roman numerals remain intact. An unresolved publisher stays
+empty and gets a review note, even if its evidence quotes a copyright holder.
+Copyright ownership alone is not a publisher observation. Missing cities need
+no placeholder under Chicago 18. These changes reuse the existing scan; they
+do not perform catalog lookups or claim newly measured reading accuracy.
+
 Automatic English title/subtitle and series casing preserves exact observed acronyms and
 Roman numerals, not ordinary words printed in capitals for emphasis. Raw scan
 fields and manually edited citations stay unchanged; no extra AI call is added.

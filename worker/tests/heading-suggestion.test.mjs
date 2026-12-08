@@ -550,7 +550,7 @@ test("successful scan surfaces bounded text warnings through the existing note",
   });
   assert.equal(result.source, "ai");
   assert.equal(result.heading, "María López García. A Test Work.");
-  assert.equal(result.note, "Please review the citation: Surname boundary is uncertain; visible order retained. Check the publication date. " + "x".repeat(177) + "... <b>Check the publisher.</b>");
+  assert.equal(result.note, "Please review the citation: Publisher not established from the scanned pages; review this field. Surname boundary is uncertain; visible order retained. Check the publication date. " + "x".repeat(177) + "...");
   assert.equal(result.providerCallCount, 1);
 });
 
@@ -1319,6 +1319,39 @@ test("existing metadata read requests consistent Chicago display without changin
   assert.equal(result.providerRequestBody.input[0].content.filter(part => part.type === "input_image").length, 1);
   assert.equal(result.heading, "");
   assert.equal(Object.hasOwn(result, "downloadVolume"), false);
+});
+
+test("English series designations format observed number words and retain letter suffixes", async () => {
+  for (const [seriesNumber, display] of [["NUMBER TWO", "no. 2"], ["Number Two.", "no. 2"], ["Number Twenty-One", "no. 21"],
+    ["Volume One Hundred and Two", "vol. 102"], ["Volume Three Hundred", "vol. 300"],
+    ["Number 40B", "no. 40B"], ["Vol. IV", "Vol. IV"], ["40B", "40B"],
+    ["Tome II", "Tome II"], ["Number Two Hundred Thousand", "no. Two Hundred Thousand"]]) {
+    const parsedAiResponse = {...BIEREMA_CORE, series: "A Series", seriesNumber,
+      visibleEvidence: {...BIEREMA_CORE, series: "A Series", seriesNumber}};
+    const raw = JSON.stringify(parsedAiResponse);
+    const result = await requestSuggestion({env: {OPENAI_API_KEY: "fake"}, parsedAiResponse});
+    assert.equal(result.citationParts.seriesNumber, display);
+    assert.equal(JSON.stringify(parsedAiResponse), raw);
+    assert.equal(result.providerCallCount, 1);
+  }
+});
+
+test("unresolved publisher is visible while the usable citation and absent city stay intact", async () => {
+  const core = {contributor: "Editor, Eve, ed.", title: "1972 Proceedings", series: "A Series",
+    seriesNumber: "NUMBER TWO", year: "1972"};
+  const result = await requestSuggestion({env: {OPENAI_API_KEY: "fake"}, parsedAiResponse: {
+    ...core, publisher: "", city: "", visibleEvidence: {...core, publisher: "Copyright © 1972 by Example Society"},
+    warnings: ["Only a copyright holder is identified; publisher role is uncertain."]}});
+  assert.equal(result.heading, "Editor, Eve, ed. 1972 Proceedings. A Series, no. 2. 1972.");
+  assert.equal(result.citationParts.publisher, "");
+  assert.equal(result.citationParts.city, "");
+  assert.match(result.note, /Publisher not established/);
+  assert.match(result.note, /copyright holder/);
+  assert.equal(result.providerCallCount, 1);
+  const supported = await requestSuggestion({env: {OPENAI_API_KEY: "fake"}, parsedAiResponse: {
+    ...core, publisher: "Example Press", city: "", visibleEvidence: {...core, publisher: "Example Press"}}});
+  assert.equal(supported.heading, "Editor, Eve, ed. 1972 Proceedings. A Series, no. 2. Example Press, 1972.");
+  assert.doesNotMatch(supported.note, /Publisher not established|city|n\.p\./);
 });
 
 test("supported editions reach the response and an otherwise complete heading without another scan", async () => {

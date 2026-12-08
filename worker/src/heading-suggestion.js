@@ -170,7 +170,7 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     "Likewise keep series wording and capitalization as observed, with series_language and series_acronyms describing that field independently of the book title. A series may be in a different language. Copy only exact uppercase series tokens established as abbreviations or initialisms by page context, not ordinary words printed in capitals for display. Use unknown and an empty array when not observed; do not expand abbreviated series names. Code applies the same English Title Case for series display without changing the observation.",
     "For each non-English title or series, classify the words whose meaning or grammatical role in the observed phrase requires a capital in that language's normal prose: proper names, German nouns, and comparable language-specific terms. Copy those exact individual source words (not a rewritten title) into title_prose_capitals or series_prose_capitals. Classify words after apostrophes separately from elided prefixes. Do not select words merely because typography is capitalized or because they start the title/subtitle; code handles those boundaries. Use [] when none qualify, null when the language or classification is unresolved, and explain uncertainty in warnings. English uses Title Case; non-English uses sentence case, retaining these words and acronyms. Never add missing accents or reconstruct hidden internal capitals.",
     "Distinguish the actual book/volume title page from a series-title leaf, half-title, catalogue, jacket or other-volume list. Observe the complete title and its attached subtitle together. A shared multi-volume work title belongs with its individual volume title/designation in title; an independently identified publisher series belongs in series with its observed printable designation in seriesNumber. Keep both when distinct, but do not repeat the same collective title as both book and series. Resolve that relationship from the visible pages, not font size, page order, remembered catalogues or similarity to another volume. Preserve editor roles where this volume visibly supplies them.",
-    "For seriesNumber, copy the complete visible designation, including any letter suffix: code abbreviates an observed Volume label to vol.; a bare number stays bare. Never invent a Volume label. Keep an observed edition statement in edition, separate from title and series.",
+    "For seriesNumber, copy the complete visible designation, including any letter suffix: code abbreviates an observed Volume label to vol. and Number to no., and converts a separately observed English spelled-out number for display; a bare number stays bare. Never invent a Volume label. Keep an observed edition statement in edition, separate from title and series.",
     "Select year from the publication statement for the edition being cited, with its supporting statement in visibleEvidence.year. A later unchanged printing/impression or copyright renewal is not a new edition's publication date. A genuine reprint edition may have its own publication statement. Distinguish those roles, the original/source edition, and years that are the subject of a title. Do not choose the newest, oldest, first or last year by position. Return the selected four-digit year, retaining printed uncertainty brackets if applicable; if its role is unresolved, leave year empty and explain in warnings. Never combine one edition's date with another edition's publisher.",
     "Keep a numbered publisher series distinct from a volume of a multi-volume work. For an explicitly observed series volume use Series Title, vol. N; for a bare series number use Series Title N, without inventing a volume label. Do not invent a number, contributor role, or series/work relationship. Omit absent details silently rather than adding a missing-volume notice.",
     "Do not split a single stacked title block into title plus series just because it contains a volume line. If the title page presents 'Lexham Geographic Commentary / on the Historical Books / Volume 2: 1 Samuel-Esther', cite that title block as 'Lexham Geographic Commentary on the Historical Books: Volume 2, 1 Samuel-Esther'.",
@@ -206,6 +206,7 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     "Retain this scanned book's visibly identified edition in edition, including an explicitly stated first edition, revised/expanded designation, or non-English edition wording. Keep edition separate from volume. A printing/impression number, publication year, copyright date, catalogue of other editions, or source edition cited by a translation is not this copy's edition. Never infer a missing edition or promote a printing into one; leave edition empty when not established. Keep the original supporting wording in visibleEvidence.edition; code formats the edition for display.",
     "Extract series title and series volume/number when they are clearly visible as a separate series statement, especially for commentary series or multi-volume sets. Do not move words from the displayed title block into series.",
     "Look for publication facts on copyright/title-page verso pages and final imprint/copyright pages: publisher name, publication place, and publication year.",
+    "Identify the publisher from the complete imprint context, including an identifiable institutional imprint or publisher logo; the literal phrase Published by is not required. Keep copyright holders, sponsoring societies, printers, distributors and publishers distinct. Copyright ownership alone does not establish publisher identity. If that role remains unresolved, leave publisher empty and explain the specific ambiguity in warnings. An absent publication city needs no placeholder in the citation.",
     "Use the copyright/publication statement for this book, not the copyright year of quoted scripture, licensed translations, illustrations, or other reproduced material. Read the full statement to identify whose date it is; do not select a year merely because it is the first, last, or largest number. A street address or postal district is not a person's name or part of the publication city.",
     "Include a visible publication place when clearly identified in the front matter.",
     "Do not treat the series title as a substitute for publisher information; include both when both are visible.",
@@ -269,6 +270,8 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
   const warnings = normalizeCitationWarnings(parsed?.warnings);
   const citationParts = buildCitationParts(parsed, hints, warnings);
   const heading = citationParts ? assembleCitation(citationParts) : "";
+  if (citationParts && !citationParts.publisher) warnings.unshift("Publisher not established from the scanned pages; review this field.");
+  const reviewWarnings = normalizeCitationWarnings(warnings);
   const evidence = normalizeEvidenceMap(parsed.visibleEvidence || parsed.evidence || {});
   return {
     heading,
@@ -276,7 +279,7 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     edition: citationParts?.edition || "",
     citationParts,
     firstContributor: heading ? normalizeFirstContributor(parsed, evidence) : null,
-    note: warnings.length ? `Please review the citation: ${warnings.join(" ")}` : "",
+    note: reviewWarnings.length ? `Please review the citation: ${reviewWarnings.join(" ")}` : "",
   };
 }
 
@@ -349,7 +352,7 @@ function buildCitationParts(parsed, hints = {}, warnings = []) {
     edition: normalizeEditionStatement(field("edition")),
     series: /^(?:en|eng|english)$/i.test(parsed.series_language || "") ? englishTitleCase(series, parsed.series_acronyms)
       : sentenceTitleCase(series, parsed.series_language, parsed.series_acronyms, parsed.series_prose_capitals),
-    seriesNumber: normalizeVolumeStatement(field("seriesNumber")),
+    seriesNumber: normalizeSeriesNumber(field("seriesNumber")),
     city: stripNonTitleLatinBracketedEquivalents(field("city")),
     publisher: normalizePublisherName(preferLabeledPublisherEvidence(
       preferFullerOriginalScriptEvidenceValue(field("publisher"), evidence.publisher), evidence.publisher)),
@@ -365,8 +368,31 @@ function assembleCitation(parts) {
     .filter(Boolean).map(part => /[.!?。！？]$/u.test(part) ? part : `${part}.`).join(" ");
 }
 
-function normalizeVolumeStatement(value) {
-  return cleanCitationText(value).replace(/^volume\s+(?=[\p{L}\p{N}])/iu, "vol. ");
+function normalizeSeriesNumber(value) {
+  const text = cleanCitationText(value);
+  const match = text.match(/^(volume|number|no\.?)\s+(.+)$/iu);
+  if (!match) return text;
+  const number = englishSeriesNumber(match[2]);
+  return `${/^vol/i.test(match[1]) ? "vol." : "no."} ${number}`;
+}
+
+function englishSeriesNumber(text) {
+  // Only a separately observed English series designation; never a title or inferred sequence.
+  const small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+  const tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+  let words = text.replace(/\.$/, "").toLowerCase().split(/[\s\-‐‑]+/u), hundreds = 0;
+  if (small.slice(1, 10).includes(words[0]) && words[1] === "hundred") {
+    hundreds = small.indexOf(words[0]) * 100;
+    words = words.slice(2);
+    if (!words.length) return String(hundreds);
+    if (words[0] === "and") words = words.slice(1);
+  }
+  if (words.length === 1 && small.includes(words[0])) return String(hundreds + small.indexOf(words[0]));
+  if ((words.length === 1 || words.length === 2) && tens.includes(words[0]) &&
+      (words.length === 1 || small.slice(1, 10).includes(words[1]))) {
+    return String(hundreds + (tens.indexOf(words[0]) + 2) * 10 + (words.length === 2 ? small.indexOf(words[1]) : 0));
+  }
+  return text; // Preserve Roman numerals, letter suffixes and unsupported forms exactly.
 }
 
 function supportedAiField(parsed, evidence, key, aliases = [], warnings = []) {
@@ -720,13 +746,13 @@ function preferFullerOriginalScriptEvidenceValue(value, evidenceText) {
 function preferLabeledPublisherEvidence(value, evidenceText) {
   const cleanedValue = stripNonTitleLatinBracketedEquivalents(value);
   const evidencePublisher = normalizePublisherName(evidenceText);
-  if (!evidencePublisher) {
+  if (!cleanedValue || !evidencePublisher) {
     return cleanedValue;
   }
   if (/^(?:발행처|출판사|펴낸곳|펴낸 곳|출판|발행)\s*[:：]?/u.test(cleanCitationText(evidenceText))) {
     return evidencePublisher;
   }
-  return cleanedValue || evidencePublisher;
+  return cleanedValue;
 }
 
 function extractOriginalScriptResponsibilityName(text) {
