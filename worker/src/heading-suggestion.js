@@ -3,6 +3,7 @@ const CITATION_TEXT_FIELDS = Object.fromEntries([
   "contributor", "title", "responsibilityStatement", "series", "seriesNumber",
   "edition", "city", "publisher", "year",
 ].map(name => [name, { type: "string" }]));
+const METADATA_ACRONYM_FIELDS = ["contributor", "responsibilityStatement", "edition", "city", "publisher", "seriesNumber"];
 const CITATION_SCHEMA = {
   type: "object", additionalProperties: false,
   properties: {
@@ -13,6 +14,11 @@ const CITATION_SCHEMA = {
     series_language: { type: "string" },
     series_acronyms: { type: "array", items: { type: "string" } },
     series_prose_capitals: { type: ["array", "null"], items: { type: "string" } },
+    metadata_acronyms: {
+      type: "object", additionalProperties: false,
+      properties: Object.fromEntries(METADATA_ACRONYM_FIELDS.map(name => [name, { type: "array", items: { type: "string" } }])),
+      required: METADATA_ACRONYM_FIELDS,
+    },
     firstContributor: {
       anyOf: [
         { type: "null" },
@@ -27,7 +33,7 @@ const CITATION_SCHEMA = {
     },
     warnings: { type: "array", items: { type: "string" } },
   },
-  required: [...Object.keys(CITATION_TEXT_FIELDS), "title_language", "title_acronyms", "title_prose_capitals", "series_language", "series_acronyms", "series_prose_capitals", "firstContributor", "visibleEvidence", "warnings"],
+  required: [...Object.keys(CITATION_TEXT_FIELDS), "title_language", "title_acronyms", "title_prose_capitals", "series_language", "series_acronyms", "series_prose_capitals", "metadata_acronyms", "firstContributor", "visibleEvidence", "warnings"],
 };
 const NAME_CREDENTIAL_PATTERN = String.raw`(?:o\.?\s*f\.?\s*m\.?(?:\s*cap\.?)?|ofm\s*cap\.?|ofmcap|ofin\s*cap\.?|ofincap|s\.?\s*j\.?|o\.?\s*p\.?|o\.?\s*s\.?\s*b\.?|o\.?\s*c\.?\s*s\.?\s*o\.?|c\.?\s*s\.?\s*r\.?|s\.?\s*d\.?\s*b\.?|c\.?\s*s\.?\s*c\.?|ph\.?\s*d\.?|d\.?\s*phil\.?|m\.?\s*div\.?|th\.?\s*d\.?|d\.?\s*min\.?|ed\.?\s*d\.?|psy\.?\s*d\.?|s\.?\s*t\.?\s*d\.?|s\.?\s*t\.?\s*l\.?|j\.?\s*c\.?\s*d\.?|j\.?\s*d\.?|m\.?\s*d\.?|d\.?\s*d\.?|m\.?\s*s\.?\s*w\.?|l\.?\s*c\.?\s*s\.?\s*w\.?|l\.?\s*m\.?\s*s\.?\s*w\.?|m\.?\s*b\.?\s*a\.?|r\.?\s*n\.?|m\.\s*a\.|b\.\s*a\.|m\.\s*s\.|b\.\s*s\.)`;
 const COMMA_NAME_CREDENTIAL_PATTERN = String.raw`(?:${NAME_CREDENTIAL_PATTERN}|m\s*a|b\s*a|m\s*s|b\s*s)`;
@@ -167,6 +173,7 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     "If a field is likely but not explicitly visible, leave that field blank. Do not fill gaps from general knowledge, catalogs, memory, or assumptions.",
     "Return the observed bibliographic fields only; code assembles the bibliography, footnote and Short Display from those same fields. There is no separate heading to write. Missing fields stay empty; do not duplicate facts across fields to make a complete-looking citation.",
     "Keep the title's observed wording and capitalization, including its attached subtitle. Record title_language (english, another observed language, or unknown). In title_acronyms copy exact uppercase title/subtitle tokens established as abbreviations or initialisms by the supplied page context. Entirely capitalized typography alone does not establish an acronym; never repair spelling or invent an expansion. Code applies English Title Case for display while preserving these tokens and mixed-case names.",
+    "Keep the observed spelling and capitalization of contributor, responsibilityStatement, edition, city, publisher and seriesNumber. In metadata_acronyms, copy exact uppercase tokens from each corresponding field that the supplied pages establish as acronyms or initialisms, including institutional names and geographic abbreviations. Use an empty array for a field with none; ALL-CAPS typography alone is not acronym evidence. Do not expand, respell or invent a token. Code normalizes ordinary display capitals and preserves these exact tokens, initials and numeral designations without changing the observed fields.",
     "Likewise keep series wording and capitalization as observed, with series_language and series_acronyms describing that field independently of the book title. A series may be in a different language. Copy only exact uppercase series tokens established as abbreviations or initialisms by page context, not ordinary words printed in capitals for display. Use unknown and an empty array when not observed; do not expand abbreviated series names. Code applies the same English Title Case for series display without changing the observation.",
     "For each non-English title or series, classify the words whose meaning or grammatical role in the observed phrase requires a capital in that language's normal prose: proper names, German nouns, and comparable language-specific terms. Copy those exact individual source words (not a rewritten title) into title_prose_capitals or series_prose_capitals. Classify words after apostrophes separately from elided prefixes. Do not select words merely because typography is capitalized or because they start the title/subtitle; code handles those boundaries. Use [] when none qualify, null when the language or classification is unresolved, and explain uncertainty in warnings. English uses Title Case; non-English uses sentence case, retaining these words and acronyms. Never add missing accents or reconstruct hidden internal capitals.",
     "Distinguish the actual book/volume title page from a series-title leaf, half-title, catalogue, jacket or other-volume list. Observe the complete title and its attached subtitle together. A shared multi-volume work title belongs with its individual volume title/designation in title; an independently identified publisher series belongs in series with its observed printable designation in seriesNumber. Keep both when distinct, but do not repeat the same collective title as both book and series. Resolve that relationship from the visible pages, not font size, page order, remembered catalogues or similarity to another volume. Preserve editor roles where this volume visibly supplies them.",
@@ -200,7 +207,7 @@ async function suggestHeadingWithOpenAI(lines, images, hints, env) {
     "Retain additional named contributors only when the pages explicitly establish their specific responsibility for this book/volume. Being named on a title or series page is insufficient; series/set-only credits stay excluded even when a book has a separate author. Capture their introduction, bibliography, translation, notes, commentary, edition, Latin text, or similar credit as responsibilityStatement after the title. Preserve combined responsibilities in full; do not reduce introduction, translation, and notes to translation alone. The author-led commentary rule above avoids repeating its author's own work.",
     "For translator or responsibility statements, use Chicago-style natural order after the role, such as Translated by 최대형. Prefer the visible original-script name when present; do not invert it as Choi, Dae-Hyung and do not add a bracketed romanization.",
     "For French title-page statements such as 'TEXTE LATIN / INTRODUCTION, BIBLIOGRAPHIE / TRADUCTION ET NOTES / par / René Roques', include: Texte latin, introduction, bibliographie, traduction et notes par René Roques.",
-    "Normalize OCR all-caps surnames in responsibility names, such as Laure SOLIGNAC, to normal name capitalization. Omit trailing credential initials and religious/order credentials such as Ph.D., S.J., O.P., and OFM Cap. from all contributor names unless the credential is part of a title.",
+    "Preserve observed surname spelling and capitalization in responsibility names; code normalizes display capitals. Omit trailing credential initials and religious/order credentials such as Ph.D., S.J., O.P., and OFM Cap. from all contributor names unless the credential is part of a title.",
     "Do not put title, subtitle, series, or edition text in contributor. For example, if a title page says 'ADULT LEARNING / Linking Theory and Practice / Second Edition / Laura L. Bierema, Monica Fedeli, Sharan B. Merriam', contributor is the three named people, title is ADULT LEARNING: Linking Theory and Practice, and edition is Second Edition; display casing is applied by code.",
     "An edition statement such as Second Edition is never the title by itself; put it in edition and keep looking for the actual title.",
     "Retain this scanned book's visibly identified edition in edition, including an explicitly stated first edition, revised/expanded designation, or non-English edition wording. Keep edition separate from volume. A printing/impression number, publication year, copyright date, catalogue of other editions, or source edition cited by a translation is not this copy's edition. Never infer a missing edition or promote a printing into one; leave edition empty when not established. Keep the original supporting wording in visibleEvidence.edition; code formats the edition for display.",
@@ -289,7 +296,7 @@ function normalizeFirstContributor(parsed, evidence) {
       typeof parsed.contributor !== "string" || !parsed.contributor.trim() || !evidence.contributor ||
       !["givenNames", "familyName", "suffix"].every(key => typeof name[key] === "string")) return null;
   const normalized = Object.fromEntries(["givenNames", "familyName", "suffix"]
-    .map(key => [key, normalizeContributorName(name[key].trim().replace(/\s+/g, " "))]));
+    .map(key => [key, normalizeContributorName(name[key].trim().replace(/\s+/g, " "), parsed.metadata_acronyms?.contributor, key === "suffix" ? "number" : "component")]));
   if (![normalized.givenNames, normalized.familyName].every(value =>
     /\p{Script=Latin}/u.test(value) && /^[\p{Script=Latin}\p{M} .’'\-]+$/u.test(value))) return null;
   if (normalized.suffix && !/^[\p{Script=Latin}\p{M} .’'\-]+$/u.test(normalized.suffix)) return null;
@@ -342,20 +349,25 @@ function buildCitationParts(parsed, hints = {}, warnings = []) {
   const publicationYear = normalizePublicationYear(year, evidence.year);
   if (year && !publicationYear) warnings.push("Publication year does not match its quoted evidence; enter it manually.");
   const series = stripNonTitleLatinBracketedEquivalents(field("series"));
+  const firstContributor = normalizeFirstContributor(parsed, evidence);
+  const contributorTokens = [
+    ...(Array.isArray(parsed.metadata_acronyms?.contributor) ? parsed.metadata_acronyms.contributor : []),
+    ...(firstContributor?.suffix.match(/[\p{L}\p{N}]+/gu) || []),
+  ];
   return {
     contributor: bibliographyContributor(normalizeContributorName(normalizeContributorField(
-      normalizeContributorFromEvidence(contributor, evidence.contributor), hints.sourceAuthorHint)),
-      normalizeFirstContributor(parsed, evidence)),
+      normalizeContributorFromEvidence(contributor, evidence.contributor), hints.sourceAuthorHint), contributorTokens),
+      firstContributor),
     title: formatCitationTitle(normalizeTitleField(title, hints.sourceTitleHint), parsed.title_language, parsed.title_acronyms, parsed.title_prose_capitals),
     responsibilityStatement: normalizeResponsibilityStatement(field("responsibilityStatement", ["responsibility"]),
-      evidence.responsibilityStatement || evidence.responsibility || ""),
-    edition: normalizeEditionStatement(field("edition")),
+      evidence.responsibilityStatement || evidence.responsibility || "", parsed.metadata_acronyms?.responsibilityStatement),
+    edition: normalizeEditionStatement(displayMetadataCapitals(field("edition"), parsed.metadata_acronyms?.edition, "prose")),
     series: /^(?:en|eng|english)$/i.test(parsed.series_language || "") ? englishTitleCase(series, parsed.series_acronyms)
       : sentenceTitleCase(series, parsed.series_language, parsed.series_acronyms, parsed.series_prose_capitals),
-    seriesNumber: normalizeSeriesNumber(field("seriesNumber")),
-    city: stripNonTitleLatinBracketedEquivalents(field("city")),
-    publisher: normalizePublisherName(preferLabeledPublisherEvidence(
-      preferFullerOriginalScriptEvidenceValue(field("publisher"), evidence.publisher), evidence.publisher)),
+    seriesNumber: displayMetadataCapitals(normalizeSeriesNumber(field("seriesNumber")), parsed.metadata_acronyms?.seriesNumber, "number"),
+    city: displayMetadataCapitals(stripNonTitleLatinBracketedEquivalents(field("city")), parsed.metadata_acronyms?.city, "organization"),
+    publisher: displayMetadataCapitals(normalizePublisherName(preferLabeledPublisherEvidence(
+      preferFullerOriginalScriptEvidenceValue(field("publisher"), evidence.publisher), evidence.publisher)), parsed.metadata_acronyms?.publisher, "organization"),
     year: publicationYear,
   };
 }
@@ -370,7 +382,7 @@ function assembleCitation(parts) {
 
 function normalizeSeriesNumber(value) {
   const text = cleanCitationText(value);
-  const match = text.match(/^(volume|number|no\.?)\s+(.+)$/iu);
+  const match = text.match(/^(volume|vol\.?|number|no\.?)\s+(.+)$/iu);
   if (!match) return text;
   const number = englishSeriesNumber(match[2]);
   return `${/^vol/i.test(match[1]) ? "vol." : "no."} ${number}`;
@@ -668,7 +680,7 @@ function looksLikeEditionLine(text) {
   return /^(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?|premi[èe]re|deuxi[èe]me|troisi[èe]me|revised|expanded|new)\s+)?(?:edition|ed|édition|réimpression)\.?$/i.test(cleaned);
 }
 
-function normalizeResponsibilityStatement(text, evidenceText = "") {
+function normalizeResponsibilityStatement(text, evidenceText = "", acronyms = []) {
   const cleaned = stripNonTitleLatinBracketedEquivalents(cleanCitationText(text));
   if (!cleaned) {
     return "";
@@ -676,12 +688,12 @@ function normalizeResponsibilityStatement(text, evidenceText = "") {
 
   const match = cleaned.match(/^(.*?)\b(by|par)\b\s+(.+)$/i);
   if (!match) {
-    return cleaned; // Without a role/name boundary, preserve names and initials verbatim.
+    return displayMetadataCapitals(cleaned, acronyms); // No inferred role/name boundary.
   }
 
-  const role = sentenceCaseText(match[1]);
+  const role = displayMetadataCapitals(match[1], acronyms, "prose");
   const connector = /^par$/i.test(match[2]) ? "par" : "by";
-  const name = normalizeContributorName(preferOriginalScriptResponsibilityName(match[3], evidenceText));
+  const name = normalizeContributorName(preferOriginalScriptResponsibilityName(match[3], evidenceText), acronyms);
   return cleanCitationText(`${role} ${connector} ${name}`);
 }
 
@@ -773,14 +785,29 @@ function extractOriginalScriptResponsibilityName(text) {
   return nonLatinRuns[0] || "";
 }
 
-function normalizeContributorName(text) {
-  return stripNameCredentials(text)
-    .replace(/[,;:]+$/g, "")
-    .replace(/\b[\p{L}'’-]+\b/gu, word => (
-      word.length > 1 && word === word.toLocaleUpperCase("fr")
-        ? word.charAt(0).toLocaleUpperCase("fr") + word.slice(1).toLocaleLowerCase("fr")
-        : word
-    ));
+function displayMetadataCapitals(text, acronyms = [], style = "name") {
+  const keep = new Set(Array.isArray(acronyms) ? acronyms.filter(word => typeof word === "string") : []);
+  const roman = /^(?=[MDCLXVI]+$)M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/;
+  const small = /^(?:and|of|the|de|du|des|la|le|les|del|della|di|da|do|dos|das|van|von|der|den|et|und|y)$/i;
+  let first = true;
+  return cleanCitationText(text).replace(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu, (word, offset, full) => {
+    const initial = first; first = false;
+    const following = full.slice(offset + word.length);
+    if (word === "S" && /\p{L}{2}['’]$/u.test(full.slice(0, offset))) return "s";
+    if (style === "name" && word === "AND" && !initial && /^\s+\S/u.test(following) && !keep.has(word)) return "and";
+    const elision = style === "organization" && /^[dlj]$/i.test(word) && /^['’]/u.test(following);
+    if (/\p{N}/u.test(word) || word !== word.toLocaleUpperCase("und") ||
+        keep.has(word) || (word.length === 1 && !elision) ||
+        (roman.test(word) && style === "number")) return word;
+    const lower = word.toLocaleLowerCase("und");
+    if (!initial && (style === "prose" || style === "organization" && (small.test(word) || elision))) return lower;
+    return lower[0].toLocaleUpperCase("und") + lower.slice(1);
+  });
+}
+
+function normalizeContributorName(text, acronyms = [], style = "name") {
+  return displayMetadataCapitals(stripNameCredentials(text).replace(/[,;:]+$/g, ""), acronyms, style)
+    .replace(/,\s*(eds?|trans|comps?)\.$/i, (_match, role) => `, ${role.toLowerCase()}.`);
 }
 
 function stripNameCredentials(text) {
@@ -804,11 +831,6 @@ function stripNameCredentials(text) {
   }
 
   return cleaned;
-}
-
-function sentenceCaseText(text) {
-  const cleaned = cleanCitationText(text).toLocaleLowerCase("fr");
-  return cleaned ? cleaned.charAt(0).toLocaleUpperCase("fr") + cleaned.slice(1) : "";
 }
 
 function escapeRegExp(text) {

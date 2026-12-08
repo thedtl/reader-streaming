@@ -94,6 +94,12 @@ same scan as requiring prose capitals (proper names, German nouns, etc.). Unknow
 language or unresolved classifications retain observed casing for manual review;
 never add accents, infer subtitle boundaries or reconstruct hidden name spelling.
 
+The same automatic display boundary also covers contributors, responsibility
+credits, publisher/place names, editions and series-number labels. Ordinary
+capitalized typography is not acronym evidence; per-field acronym observations
+come from the existing scan. Preserve initials, numeral suffixes, raw readings
+and manual citation edits; do not recase an assembled citation.
+
 Released 2026-11-05: metadata scanning uses `gpt-5.6-luna` through OpenAI's
 Responses API, matching the experimental bookmarker's model and credential.
 It sends the same capped page images and citation prompt in one request, with

@@ -1235,9 +1235,12 @@ test("Worker sends the same front and imprint images to the pinned Luna Response
   assert.equal(result.providerRequestBody.text.format.type, "json_schema");
   assert.equal(result.providerRequestBody.text.format.strict, true);
   const schema = result.providerRequestBody.text.format.schema;
-  for (const object of [schema, schema.properties.visibleEvidence, schema.properties.firstContributor.anyOf[1]]) {
+  for (const object of [schema, schema.properties.visibleEvidence, schema.properties.metadata_acronyms, schema.properties.firstContributor.anyOf[1]]) {
     assert.equal(object.additionalProperties, false);
     assert.deepEqual([...object.required].sort(), Object.keys(object.properties).sort());
+  }
+  for (const key of ["contributor", "responsibilityStatement", "edition", "city", "publisher", "seriesNumber"]) {
+    assert.deepEqual(schema.properties.metadata_acronyms.properties[key], { type: "array", items: { type: "string" } });
   }
   assert.deepEqual(schema.properties.firstContributor.anyOf[0], { type: "null" });
   assert.equal(Object.hasOwn(schema.properties, "heading"), false);
@@ -1324,7 +1327,7 @@ test("existing metadata read requests consistent Chicago display without changin
 test("English series designations format observed number words and retain letter suffixes", async () => {
   for (const [seriesNumber, display] of [["NUMBER TWO", "no. 2"], ["Number Two.", "no. 2"], ["Number Twenty-One", "no. 21"],
     ["Volume One Hundred and Two", "vol. 102"], ["Volume Three Hundred", "vol. 300"],
-    ["Number 40B", "no. 40B"], ["Vol. IV", "Vol. IV"], ["40B", "40B"],
+    ["Number 40B", "no. 40B"], ["Vol. IV", "vol. IV"], ["40B", "40B"],
     ["Tome II", "Tome II"], ["Number Two Hundred Thousand", "no. Two Hundred Thousand"]]) {
     const parsedAiResponse = {...BIEREMA_CORE, series: "A Series", seriesNumber,
       visibleEvidence: {...BIEREMA_CORE, series: "A Series", seriesNumber}};
@@ -1469,7 +1472,7 @@ test("a conflicting legacy heading cannot prevent placement of the observed edit
 });
 
 test("citation cleanup preserves title dates and bracketed publication dates, not page locators", async () => {
-  const heading = "Ward, W. Reginald, and Richard P. Heitzenrater, eds. Collected Letters (1848). Vol. 2. London: Example Press, [1990].";
+  const heading = "Ward, W. Reginald, and Richard P. Heitzenrater, eds. Collected Letters (1848). vol. 2. London: Example Press, [1990].";
   const result = await requestSuggestion({
     env: { OPENAI_API_KEY: "fake" },
     lines: [],
@@ -1528,4 +1531,79 @@ test("publisher academic series stays in the citation without download volume me
   });
   assert.equal(result.heading, heading);
   assert.equal(Object.hasOwn(result, "downloadVolume"), false);
+});
+
+
+test("automatic citation fields consistently remove display capitals without changing the raw observations", async () => {
+  const core = {
+    contributor: "FREDERIKS, MARTHA T., Clinton Bennett, Luis Bernabé Pons, John Chesworth, Stanisław Grodź, Douglas Pratt, and David Thomas, EDS.",
+    title: "Christian–Muslim Relations: Primary Sources, Volume 2, 1500–1700",
+    city: "LONDON", publisher: "BLOOMSBURY ACADEMIC", year: "2023",
+  };
+  const parsed = { ...core, title_language: "english", title_acronyms: [],
+    metadata_acronyms: { contributor: [], city: [], publisher: [] },
+    firstContributor: { givenNames: "MARTHA T.", familyName: "FREDERIKS", suffix: "" }, visibleEvidence: { ...core } };
+  const raw = structuredClone(parsed);
+  const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse: parsed });
+  assert.equal(result.heading, "Frederiks, Martha T., Clinton Bennett, Luis Bernabé Pons, John Chesworth, Stanisław Grodź, Douglas Pratt, and David Thomas, eds. Christian–Muslim Relations: Primary Sources, Volume 2, 1500–1700. London: Bloomsbury Academic, 2023.");
+  assert.deepEqual(result.firstContributor, { givenNames: "Martha T.", familyName: "Frederiks", suffix: "" });
+  assert.deepEqual(parsed, raw);
+  assert.equal(result.providerCallCount, 1);
+});
+
+test("ancillary display casing retains exact acronyms, initials, mixed-case names and observed volume suffixes", async () => {
+  const core = { contributor: "SBL PUBLICATIONS", title: "A Book", city: "GRAND RAPIDS, MI",
+    publisher: "IVP ACADEMIC and InterVarsity PRESS", edition: "REVISED ASCA EDITION",
+    responsibilityStatement: "LXX INTRODUCTION BY J. R. McDonald AND ÉMILE DURAND", seriesNumber: "VOLUME 40B" };
+  const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse: {
+    ...core, visibleEvidence: { ...core }, metadata_acronyms: {
+      contributor: ["SBL"], city: ["MI"], publisher: ["IVP"], edition: ["ASCA"], responsibilityStatement: ["LXX"], seriesNumber: [],
+    },
+  } });
+  assert.equal(result.citationParts.contributor, "SBL Publications");
+  assert.equal(result.citationParts.city, "Grand Rapids, MI");
+  assert.equal(result.citationParts.publisher, "IVP Academic and InterVarsity Press");
+  assert.equal(result.citationParts.edition, "Revised ASCA edition");
+  assert.equal(result.citationParts.responsibilityStatement, "LXX introduction by J. R. McDonald and Émile Durand");
+  assert.equal(result.citationParts.seriesNumber, "vol. 40B");
+  assert.equal(result.providerCallCount, 1);
+  const numbered = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse: {
+    ...core, edition: "2ND EDITION", visibleEvidence: { ...core, edition: "2ND EDITION" },
+  } });
+  assert.equal(numbered.citationParts.edition, "2nd ed.");
+});
+
+test("ordinary publisher words that resemble numerals and French imprint capitals are not acronym exceptions", async () => {
+  for (const [publisher, expected] of [["LES ÉDITIONS DU CERF", "Les Éditions du Cerf"],
+    ["ÉDITIONS DE L’UNIVERSITÉ", "Éditions de l’Université"], ["MIX PUBLISHING", "Mix Publishing"],
+    ["PUBLISHER’S PRESS", "Publisher’s Press"], ["O’BRIEN PUBLISHING", "O’Brien Publishing"],
+    ["ИЗДАТЕЛЬСТВО НАУКА", "Издательство Наука"], ["ΕΚΔΟΣΕΙΣ ΠΑΤΑΚΗ", "Εκδοσεις Πατακη"],
+    ["도서출판 꿈미", "도서출판 꿈미"]]) {
+    const core = { contributor: "Smith, Jane", title: "A Book", publisher };
+    const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse: {
+      ...core, visibleEvidence: { ...core }, metadata_acronyms: { publisher: [] },
+    } });
+    assert.equal(result.citationParts.publisher, expected);
+  }
+});
+
+test("contributor display preserves name particles, initials and numeral suffixes without guessing surnames", async () => {
+  for (const [contributor, firstContributor, expected, expectedFirst] of [
+    ["WERNER von BRAUN", { givenNames: "WERNER", familyName: "von BRAUN", suffix: "" },
+      "von Braun, Werner", { givenNames: "Werner", familyName: "von Braun", suffix: "" }],
+    ["DAVID A. SMITH III", { givenNames: "DAVID A.", familyName: "SMITH", suffix: "III" },
+      "Smith, David A., III", { givenNames: "David A.", familyName: "Smith", suffix: "III" }],
+    ["MING LI", { givenNames: "MING", familyName: "LI", suffix: "" },
+      "Li, Ming", { givenNames: "Ming", familyName: "Li", suffix: "" }],
+    ["JOHN MIX", { givenNames: "JOHN", familyName: "MIX", suffix: "" },
+      "Mix, John", { givenNames: "John", familyName: "Mix", suffix: "" }],
+    ["CLEMENT of ALEXANDRIA", null, "Clement of Alexandria", null],
+  ]) {
+    const core = { contributor, title: "A Book" };
+    const result = await requestSuggestion({ env: { OPENAI_API_KEY: "fake" }, parsedAiResponse: {
+      ...core, firstContributor, visibleEvidence: { ...core }, metadata_acronyms: { contributor: [] },
+    } });
+    assert.equal(result.citationParts.contributor, expected);
+    assert.deepEqual(result.firstContributor, expectedFirst);
+  }
 });
