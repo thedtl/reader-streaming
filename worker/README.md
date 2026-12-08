@@ -78,6 +78,11 @@ numbers.
 
 ## Citation metadata
 
+Capitalization release (2026-12-08): source `4f897a6` is deployed as
+`47092c55-ab73-4898-82b1-80450012d6db` at 100%. All 81 Worker checks pass;
+runtime, bindings and handlers match the prior version. Health/auth/CORS pass.
+Only metadata formatting changed; no PDF, fresh AI request or stable-service action.
+
 Observed English series designations such as NUMBER TWO display as no. 2;
 letter suffixes and Roman numerals remain intact. An unresolved publisher stays
 empty and gets a review note, even if its evidence quotes a copyright holder.
